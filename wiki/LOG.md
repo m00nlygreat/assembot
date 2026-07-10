@@ -37,3 +37,4 @@ usage: "중요한 결정, 새 사실, 범위 변경, 설계 방향 변경이 생
 
 - GitHub Actions에서 컨테이너 이미지를 빌드하고 GitHub Container Registry(GHCR)에 등록하기로 결정했다.
 - `main` 브랜치는 `latest`, 버전 태그는 버전명으로 배포하며 Pull Request에서는 빌드 검증만 수행한다.
+- GHCR의 Assembot 이미지는 인증 없이 내려받을 수 있도록 공개한다.
