@@ -77,7 +77,7 @@ async function handleCommand(interaction) {
     return;
   }
 
-  if (interaction.commandName === "파티모집설정") {
+  if (interaction.commandName === "모집설정") {
     await updateGuildSettings(interaction);
   }
 }

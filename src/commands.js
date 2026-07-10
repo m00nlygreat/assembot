@@ -17,7 +17,7 @@ export const commands = [
     ),
 
   new SlashCommandBuilder()
-    .setName("파티모집설정")
+    .setName("모집설정")
     .setDescription("서버별 파티 모집 설정을 관리합니다.")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((subcommand) =>
