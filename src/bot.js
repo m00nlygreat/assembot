@@ -541,8 +541,22 @@ function buildPartyThreadName(post) {
 }
 
 async function processExpiryJobs() {
+  await closeMissingPosts();
   await sendExpiryReminderDms();
   await deleteExpiredPosts();
+}
+
+async function closeMissingPosts() {
+  const activePosts = store.listActivePosts();
+
+  for (const post of activePosts) {
+    const channel = await client.channels.fetch(post.channelId).catch(() => null);
+    const message = await channel?.messages.fetch(post.messageId).catch(() => null);
+
+    if (!message) {
+      store.markPostStatus(post.id, "deleted");
+    }
+  }
 }
 
 async function sendExpiryReminderDms() {
@@ -616,7 +630,7 @@ function buildExpiryDmMessage(post) {
 }
 
 function buildExpiryReminderDmMessage(post) {
-  return `[${post.topic}] 유지기한이 곧 끝납니다.`;
+  return `[${post.topic}] 모집이 12시간 뒤 종료됩니다.`;
 }
 
 function createDraft(interaction, postMessage) {

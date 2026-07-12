@@ -302,6 +302,13 @@ export class Store {
       .map(normalizePost);
   }
 
+  listActivePosts() {
+    return this.db
+      .prepare("SELECT * FROM party_posts WHERE status = 'active'")
+      .all()
+      .map(normalizePost);
+  }
+
   listPostsExpiringSoon(windowMs, now = this.now()) {
     return this.db
       .prepare(`
