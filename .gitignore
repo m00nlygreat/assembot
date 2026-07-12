@@ -1,4 +1,5 @@
 .env
+.env.live
 .agents/
 node_modules/
 data/*

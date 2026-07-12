@@ -14,4 +14,4 @@ RUN mkdir -p /app/data && chown -R node:node /app
 
 USER node
 
-CMD ["npm", "start"]
+CMD ["npm", "run", "start:container"]

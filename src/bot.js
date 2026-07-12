@@ -98,7 +98,7 @@ async function createPartyPost(interaction) {
 
   const draftId = createDraft(interaction);
   const draft = getCreateDraft(draftId);
-  await replyEphemeral(interaction, "멘션 역할을 선택한 뒤 게시 유지기한을 선택해 주세요.", {
+  await replyEphemeral(interaction, buildCreateSetupPrompt(draft), {
     components: buildCreateSetupComponents(draftId, getMentionRoleOptions(interaction), draft),
     deleteAfterMs: null,
   });
@@ -119,8 +119,9 @@ async function submitPostCreate(interaction, draftId) {
   const gameUrl = normalizeGameUrl(gameUrlText);
   const capacity = Number.parseInt(capacityText, 10);
 
-  if (![1, 3, 7].includes(draft.retentionDays) || !topic || !eventTime || !description || !Number.isInteger(capacity) || capacity < 1 || capacity > 999) {
-    await replyEphemeral(interaction, "주제, 일시, 모집 인원, 설명, 유지기한을 확인해 주세요.");
+  const validRetention = !draft.expiryEnabled || [1, 3, 7].includes(draft.retentionDays);
+  if (!validRetention || !topic || !eventTime || !description || !Number.isInteger(capacity) || capacity < 1 || capacity > 999) {
+    await replyEphemeral(interaction, "주제, 일시, 모집 인원, 설명을 확인해 주세요.");
     return;
   }
   if (gameUrlText && !gameUrl) {
@@ -146,7 +147,9 @@ async function publishPartyPost(interaction, draft, additionalInfo = {}) {
   const { topic, capacity, eventTime, description } = draft.requiredInfo;
   const gameUrl = additionalInfo.gameUrl || "";
   const mentionRoleId = additionalInfo.mentionRoleId || null;
-  const expiresAt = Date.now() + draft.retentionDays * 24 * 60 * 60 * 1000;
+  const expiresAt = draft.expiryEnabled
+    ? Date.now() + draft.retentionDays * 24 * 60 * 60 * 1000
+    : 0;
 
   const postId = store.createPartyPost({
     guildId: draft.guildId,
@@ -159,6 +162,7 @@ async function publishPartyPost(interaction, draft, additionalInfo = {}) {
     gameUrl,
     mentionRoleId,
     expiresAt,
+    expiryEnabled: draft.expiryEnabled,
   });
   store.addParticipant(postId, draft.userId);
   const post = store.getPartyPost(postId);
@@ -363,7 +367,7 @@ async function handleSelectMenu(interaction) {
     const selectedValue = interaction.values[0];
     if (selectedValue.startsWith("page:")) {
       await interaction.update({
-        content: "멘션 역할을 선택한 뒤 게시 유지기한을 선택해 주세요.",
+        content: buildCreateSetupPrompt(draft),
         components: buildCreateSetupComponents(
           draftId,
           getMentionRoleOptions(interaction),
@@ -379,10 +383,14 @@ async function handleSelectMenu(interaction) {
       return;
     }
     draft.mentionRoleId = mentionRoleId;
+    if (!draft.expiryEnabled) {
+      await interaction.showModal(buildCreateModal(draftId));
+      return;
+    }
   }
 
   await interaction.update({
-    content: "멘션 역할을 선택한 뒤 게시 유지기한을 선택해 주세요.",
+    content: buildCreateSetupPrompt(draft),
     components: buildCreateSetupComponents(
       draftId,
       getMentionRoleOptions(interaction),
@@ -402,7 +410,7 @@ async function toggleParticipant(interaction, post) {
     return;
   }
 
-  if (Date.now() >= post.expiresAt) {
+  if (post.expiryEnabled && Date.now() >= post.expiresAt) {
     await replyEphemeral(interaction, "게시 유지기한이 지나 더 이상 참가할 수 없습니다.");
     return;
   }
@@ -718,17 +726,25 @@ function buildExpiryReminderDmMessage(post) {
 function createDraft(interaction) {
   cleanupCreateDrafts();
   const draftId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const settings = store.getSettings(interaction.guildId);
   createDrafts.set(draftId, {
     id: draftId,
     userId: interaction.user.id,
     guildId: interaction.guildId,
     channelId: interaction.channelId,
+    expiryEnabled: settings.autoDeleteEnabled,
     retentionDays: null,
     mentionRoleId: null,
     sourceInteraction: interaction,
     expiresAt: Date.now() + 10 * 60 * 1000,
   });
   return draftId;
+}
+
+function buildCreateSetupPrompt(draft) {
+  return draft.expiryEnabled
+    ? "멘션 역할을 선택한 뒤 게시 유지기한을 선택해 주세요."
+    : "멘션 역할을 선택해 주세요.";
 }
 
 function getOwnedCreateDraft(interaction, draftId) {

@@ -15,14 +15,21 @@ export function buildPartyEmbed(post, participants) {
       ? participants.map((participant) => `<@${participant.userId}>`).join("\n")
       : "아직 참가자가 없습니다.";
 
+  const fields = [
+    { name: "일시", value: post.eventTime, inline: true },
+  ];
+  if (post.expiryEnabled) {
+    fields.push({ name: "종료", value: `<t:${Math.floor(post.expiresAt / 1000)}:R>`, inline: true });
+  }
+  fields.push({
+    name: `참가자 ${participants.length}/${post.capacity}`,
+    value: participantText.slice(0, 1024),
+  });
+
   const embed = new EmbedBuilder()
     .setTitle(post.topic)
     .setColor(post.status === "active" ? 0x2f8f6f : 0x8b949e)
-    .addFields(
-      { name: "일시", value: post.eventTime, inline: true },
-      { name: "종료", value: `<t:${Math.floor(post.expiresAt / 1000)}:R>`, inline: true },
-      { name: `참가자 ${participants.length}/${post.capacity}`, value: participantText.slice(0, 1024) },
-    );
+    .addFields(fields);
 
   if (post.gameUrl) embed.setURL(post.gameUrl);
   if (post.gameThumbnailUrl) embed.setImage(post.gameThumbnailUrl);
@@ -126,7 +133,10 @@ export function buildCreateSetupComponents(draftId, roles, state = {}) {
             : []),
         ),
     ),
-    new ActionRowBuilder().addComponents(
+  ];
+
+  if (state.expiryEnabled !== false) {
+    components.push(new ActionRowBuilder().addComponents(
       new StringSelectMenuBuilder()
         .setCustomId(`party:create_retention:${draftId}`)
         .setPlaceholder("게시 유지기한 선택")
@@ -135,8 +145,8 @@ export function buildCreateSetupComponents(draftId, roles, state = {}) {
           { label: "3일", value: "3", default: retentionDays === 3 },
           { label: "7일", value: "7", default: retentionDays === 7 },
         ),
-    ),
-  ];
+    ));
+  }
 
   return components;
 }

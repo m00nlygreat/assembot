@@ -32,12 +32,19 @@ npm start
 npm run deploy:commands -- --guild-id 123456789012345678
 ```
 
+운영 환경은 `.env.live`의 Discord 설정을 사용해 글로벌 커맨드를 등록하고, 해당 서버에 남아 있는 서버 전용 커맨드를 제거합니다.
+
+```bash
+npm run deploy:commands:live
+```
+
 기본 데이터베이스는 `./data/assembot.sqlite`에 생성됩니다. 위치를 바꾸려면 `DATABASE_PATH`를 설정하세요.
 
 ## Docker 실행
 
+컨테이너는 시작할 때 글로벌 슬래시 커맨드를 먼저 등록하고, 등록에 성공하면 봇을 실행합니다.
+
 ```bash
-docker compose run --rm bot npm run deploy:commands
 docker compose up -d
 docker compose logs -f bot
 ```

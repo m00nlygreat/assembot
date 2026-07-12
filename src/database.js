@@ -57,6 +57,7 @@ export class Store {
         game_thumbnail_url TEXT,
         status TEXT NOT NULL DEFAULT 'active',
         expires_at INTEGER NOT NULL,
+        expiry_enabled INTEGER NOT NULL DEFAULT 1,
         expiry_reminded_at INTEGER,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
@@ -84,6 +85,7 @@ export class Store {
     this.addColumnIfMissing("party_posts", "thread_id", "TEXT");
     this.addColumnIfMissing("party_posts", "post_message", "TEXT NOT NULL DEFAULT ''");
     this.addColumnIfMissing("party_posts", "expiry_reminded_at", "INTEGER");
+    this.addColumnIfMissing("party_posts", "expiry_enabled", "INTEGER NOT NULL DEFAULT 1");
     this.addColumnIfMissing("party_posts", "game_url", "TEXT");
     this.addColumnIfMissing("party_posts", "game_thumbnail_url", "TEXT");
     this.addColumnIfMissing("party_posts", "mention_role_id", "TEXT");
@@ -192,9 +194,9 @@ export class Store {
         INSERT INTO party_posts (
           guild_id, channel_id, author_id, topic, capacity, event_time,
           description, game_url, game_thumbnail_url, post_message, mention_role_id,
-          expires_at, created_at, updated_at
+          expires_at, expiry_enabled, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         input.guildId,
@@ -209,6 +211,7 @@ export class Store {
         input.postMessage || "",
         input.mentionRoleId || null,
         input.expiresAt,
+        input.expiryEnabled ? 1 : 0,
         now,
         now,
       );
@@ -326,7 +329,7 @@ export class Store {
 
   listExpiredPosts(now = this.now()) {
     return this.db
-      .prepare("SELECT * FROM party_posts WHERE status = 'active' AND expires_at <= ?")
+      .prepare("SELECT * FROM party_posts WHERE status = 'active' AND expiry_enabled = 1 AND expires_at <= ?")
       .all(now)
       .map(normalizePost);
   }
@@ -343,6 +346,7 @@ export class Store {
       .prepare(`
         SELECT * FROM party_posts
         WHERE status = 'active'
+          AND expiry_enabled = 1
           AND expires_at > ?
           AND expires_at <= ?
           AND expiry_reminded_at IS NULL
@@ -377,6 +381,7 @@ function normalizePost(row) {
     gameUrl: row.game_url,
     gameThumbnailUrl: row.game_thumbnail_url,
     status: row.status,
+    expiryEnabled: Boolean(row.expiry_enabled),
     expiresAt: row.expires_at,
     expiryRemindedAt: row.expiry_reminded_at,
     createdAt: row.created_at,
