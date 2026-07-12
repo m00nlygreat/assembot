@@ -17,4 +17,4 @@
 ## Discord 커맨드 배포
 
 - 슬래시 커맨드의 이름, 설명, 옵션 등 커맨드 정의를 변경하면 검증 후 반드시 `npm run deploy:commands`를 실행해 Discord에 반영한다.
-- 배포에는 `.env`의 `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`가 필요하며, `DISCORD_GUILD_ID`가 있으면 해당 서버에만 등록한다.
+- 배포에는 `.env`의 `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`가 필요하다. 특정 서버에만 등록하려면 `npm run deploy:commands -- --guild-id <서버 ID>`를 실행한다.

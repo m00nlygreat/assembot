@@ -7,14 +7,7 @@ import {
 export const commands = [
   new SlashCommandBuilder()
     .setName("모집")
-    .setDescription("현재 채널에 파티 모집글을 게시합니다.")
-    .addStringOption((option) =>
-      option
-        .setName("메세지")
-        .setDescription("임베드 위에 표시할 메시지입니다. 생략할 수 있습니다.")
-        .setRequired(false)
-        .setMaxLength(1000),
-    ),
+    .setDescription("현재 채널에 파티 모집글을 게시합니다."),
 
   new SlashCommandBuilder()
     .setName("모집설정")
@@ -57,6 +50,18 @@ export const commands = [
       subcommand
         .setName("생성역할제거")
         .setDescription("파티 모집 생성 가능 역할에서 제거합니다.")
+        .addRoleOption((option) => option.setName("역할").setDescription("제거할 역할").setRequired(true)),
+    )
+    .addSubcommand((subcommand) =>
+      subcommand
+        .setName("멘션역할추가")
+        .setDescription("모집글에서 멘션할 수 있는 역할을 추가합니다.")
+        .addRoleOption((option) => option.setName("역할").setDescription("허용할 역할").setRequired(true)),
+    )
+    .addSubcommand((subcommand) =>
+      subcommand
+        .setName("멘션역할제거")
+        .setDescription("모집글 멘션 가능 역할에서 제거합니다.")
         .addRoleOption((option) => option.setName("역할").setDescription("제거할 역할").setRequired(true)),
     )
     .addSubcommand((subcommand) =>

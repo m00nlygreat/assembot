@@ -34,6 +34,13 @@ export class Store {
         PRIMARY KEY (guild_id, role_id)
       );
 
+      CREATE TABLE IF NOT EXISTS mention_roles (
+        guild_id TEXT NOT NULL,
+        role_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, role_id)
+      );
+
       CREATE TABLE IF NOT EXISTS party_posts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id TEXT NOT NULL,
@@ -79,6 +86,7 @@ export class Store {
     this.addColumnIfMissing("party_posts", "expiry_reminded_at", "INTEGER");
     this.addColumnIfMissing("party_posts", "game_url", "TEXT");
     this.addColumnIfMissing("party_posts", "game_thumbnail_url", "TEXT");
+    this.addColumnIfMissing("party_posts", "mention_role_id", "TEXT");
     this.db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_party_posts_thread_id
         ON party_posts(thread_id);
@@ -158,15 +166,35 @@ export class Store {
       .run(guildId, roleId);
   }
 
+  listMentionRoles(guildId) {
+    return this.db
+      .prepare("SELECT role_id FROM mention_roles WHERE guild_id = ? ORDER BY role_id")
+      .all(guildId)
+      .map((row) => row.role_id);
+  }
+
+  addMentionRole(guildId, roleId) {
+    this.db
+      .prepare("INSERT OR IGNORE INTO mention_roles (guild_id, role_id, created_at) VALUES (?, ?, ?)")
+      .run(guildId, roleId, this.now());
+  }
+
+  removeMentionRole(guildId, roleId) {
+    this.db
+      .prepare("DELETE FROM mention_roles WHERE guild_id = ? AND role_id = ?")
+      .run(guildId, roleId);
+  }
+
   createPartyPost(input) {
     const now = this.now();
     const result = this.db
       .prepare(`
         INSERT INTO party_posts (
           guild_id, channel_id, author_id, topic, capacity, event_time,
-          description, game_url, game_thumbnail_url, post_message, expires_at, created_at, updated_at
+          description, game_url, game_thumbnail_url, post_message, mention_role_id,
+          expires_at, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         input.guildId,
@@ -179,6 +207,7 @@ export class Store {
         input.gameUrl || null,
         input.gameThumbnailUrl || null,
         input.postMessage || "",
+        input.mentionRoleId || null,
         input.expiresAt,
         now,
         now,
@@ -340,6 +369,7 @@ function normalizePost(row) {
     threadId: row.thread_id,
     authorId: row.author_id,
     postMessage: row.post_message,
+    mentionRoleId: row.mention_role_id,
     topic: row.topic,
     capacity: row.capacity,
     eventTime: row.event_time,

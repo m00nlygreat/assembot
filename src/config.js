@@ -8,7 +8,6 @@ export function loadConfig() {
   return {
     token,
     clientId,
-    guildId: process.env.DISCORD_GUILD_ID || null,
     databasePath: path.resolve(process.env.DATABASE_PATH || "./data/assembot.sqlite"),
   };
 }

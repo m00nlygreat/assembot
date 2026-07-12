@@ -17,7 +17,6 @@ export function buildPartyEmbed(post, participants) {
 
   const embed = new EmbedBuilder()
     .setTitle(post.topic)
-    .setDescription(`<@${post.authorId}>`)
     .setColor(post.status === "active" ? 0x2f8f6f : 0x8b949e)
     .addFields(
       { name: "일시", value: post.eventTime, inline: true },
@@ -89,19 +88,57 @@ export function buildExpiryReminderButtons(postId) {
   ];
 }
 
-export function buildRetentionSelect(draftId) {
-  return [
+export function buildCreateSetupComponents(draftId, roles, state = {}) {
+  const retentionDays = state.retentionDays || null;
+  const mentionRoleId = state.mentionRoleId || null;
+  const page = state.page || 0;
+  const pageSize = 22;
+  const pageCount = Math.max(1, Math.ceil(roles.length / pageSize));
+  const safePage = Math.min(Math.max(page, 0), pageCount - 1);
+  const pageRoles = roles.slice(safePage * pageSize, (safePage + 1) * pageSize);
+  const selectedRole = roles.find((role) => role.id === mentionRoleId);
+  const components = [
+    new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`party:create_mention:${draftId}:${safePage}`)
+        .setPlaceholder(
+          selectedRole
+            ? `현재 멘션: ${selectedRole.name}`.slice(0, 150)
+            : `멘션 없음 (${safePage + 1}/${pageCount})`,
+        )
+        .addOptions(
+          {
+            label: "없음",
+            value: "none",
+            description: "역할을 멘션하지 않습니다.",
+            default: mentionRoleId === null,
+          },
+          ...pageRoles.map((role) => ({
+            label: role.name.slice(0, 100),
+            value: role.id,
+            default: role.id === mentionRoleId,
+          })),
+          ...(safePage > 0
+            ? [{ label: "← 이전 역할", value: `page:${safePage - 1}` }]
+            : []),
+          ...(safePage < pageCount - 1
+            ? [{ label: "다음 역할 →", value: `page:${safePage + 1}` }]
+            : []),
+        ),
+    ),
     new ActionRowBuilder().addComponents(
       new StringSelectMenuBuilder()
         .setCustomId(`party:create_retention:${draftId}`)
         .setPlaceholder("게시 유지기한 선택")
         .addOptions(
-          { label: "1일", value: "1" },
-          { label: "3일", value: "3" },
-          { label: "7일", value: "7" },
+          { label: "1일", value: "1", default: retentionDays === 1 },
+          { label: "3일", value: "3", default: retentionDays === 3 },
+          { label: "7일", value: "7", default: retentionDays === 7 },
         ),
     ),
   ];
+
+  return components;
 }
 
 export function buildLeaveModal(postId) {
@@ -120,9 +157,9 @@ export function buildLeaveModal(postId) {
     );
 }
 
-export function buildCreateModal(draftId, retentionDays) {
+export function buildCreateModal(draftId) {
   return new ModalBuilder()
-    .setCustomId(`party:create_modal:${draftId}:${retentionDays}`)
+    .setCustomId(`party:create_modal:${draftId}`)
     .setTitle("파티 모집 만들기")
     .addComponents(
       new ActionRowBuilder().addComponents(
@@ -136,7 +173,7 @@ export function buildCreateModal(draftId, retentionDays) {
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId("capacity")
-          .setLabel("모집 인원")
+          .setLabel("인원 (작성자 포함, 숫자만)")
           .setStyle(TextInputStyle.Short)
           .setRequired(true)
           .setMaxLength(3),
@@ -154,7 +191,7 @@ export function buildCreateModal(draftId, retentionDays) {
           .setCustomId("description")
           .setLabel("설명")
           .setStyle(TextInputStyle.Paragraph)
-          .setRequired(false)
+          .setRequired(true)
           .setMaxLength(1000),
       ),
       new ActionRowBuilder().addComponents(
@@ -201,7 +238,7 @@ export function buildEditModal(post) {
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId("capacity")
-          .setLabel("모집 인원")
+          .setLabel("인원 (작성자 포함, 숫자만)")
           .setStyle(TextInputStyle.Short)
           .setRequired(true)
           .setMaxLength(3)

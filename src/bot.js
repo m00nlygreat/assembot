@@ -11,13 +11,13 @@ import { Store } from "./database.js";
 import { fetchOpenGraphImage } from "./open-graph.js";
 import { getYouTubeThumbnail } from "./youtube.js";
 import {
+  buildCreateSetupComponents,
   buildCreateModal,
   buildEditModal,
   buildExpiryReminderButtons,
   buildLeaveModal,
   buildPartyButtons,
   buildPartyEmbed,
-  buildRetentionSelect,
   buildRecruitmentCancelModal,
 } from "./ui.js";
 
@@ -96,16 +96,15 @@ async function createPartyPost(interaction) {
     return;
   }
 
-  const postMessage = interaction.options.getString("메세지", false)?.trim() || "";
-
-  const draftId = createDraft(interaction, postMessage);
-  await replyEphemeral(interaction, "게시 유지기한을 선택해 주세요.", {
-    components: buildRetentionSelect(draftId),
+  const draftId = createDraft(interaction);
+  const draft = getCreateDraft(draftId);
+  await replyEphemeral(interaction, "멘션 역할을 선택한 뒤 게시 유지기한을 선택해 주세요.", {
+    components: buildCreateSetupComponents(draftId, getMentionRoleOptions(interaction), draft),
     deleteAfterMs: null,
   });
 }
 
-async function submitPostCreate(interaction, draftId, retentionDays) {
+async function submitPostCreate(interaction, draftId) {
   const draft = getCreateDraft(draftId);
   if (!draft || draft.userId !== interaction.user.id || draft.channelId !== interaction.channelId) {
     await replyEphemeral(interaction, "파티 모집 생성 정보가 만료되었습니다. 다시 실행해 주세요.");
@@ -116,45 +115,73 @@ async function submitPostCreate(interaction, draftId, retentionDays) {
   const capacityText = interaction.fields.getTextInputValue("capacity").trim();
   const eventTime = interaction.fields.getTextInputValue("event_time").trim();
   const description = interaction.fields.getTextInputValue("description").trim();
-  const gameUrl = normalizeGameUrl(interaction.fields.getTextInputValue("game_url").trim());
+  const gameUrlText = interaction.fields.getTextInputValue("game_url").trim();
+  const gameUrl = normalizeGameUrl(gameUrlText);
   const capacity = Number.parseInt(capacityText, 10);
 
-  if (![1, 3, 7].includes(retentionDays) || !topic || !eventTime || !Number.isInteger(capacity) || capacity < 1 || capacity > 999) {
-    await replyEphemeral(interaction, "주제, 일시, 모집 인원, 유지기한을 확인해 주세요.");
+  if (![1, 3, 7].includes(draft.retentionDays) || !topic || !eventTime || !description || !Number.isInteger(capacity) || capacity < 1 || capacity > 999) {
+    await replyEphemeral(interaction, "주제, 일시, 모집 인원, 설명, 유지기한을 확인해 주세요.");
     return;
   }
-  if (interaction.fields.getTextInputValue("game_url").trim() && !gameUrl) {
+  if (gameUrlText && !gameUrl) {
     await replyEphemeral(interaction, "게임 소개 URL은 https 주소로 입력해 주세요.");
     return;
   }
+  if (
+    draft.mentionRoleId &&
+    !getMentionRoleOptions(interaction).some((role) => role.id === draft.mentionRoleId)
+  ) {
+    await replyEphemeral(interaction, "선택한 멘션 역할을 더 이상 사용할 수 없습니다. 다시 선택해 주세요.");
+    return;
+  }
 
-  const expiresAt = Date.now() + retentionDays * 24 * 60 * 60 * 1000;
+  draft.requiredInfo = { topic, capacity, eventTime, description };
+  await deferEphemeral(interaction);
+  await publishPartyPost(interaction, draft, { gameUrl, mentionRoleId: draft.mentionRoleId });
+  await draft.sourceInteraction.deleteReply().catch(() => null);
+  await editEphemeral(interaction, "파티 모집글을 게시했습니다.");
+}
+
+async function publishPartyPost(interaction, draft, additionalInfo = {}) {
+  const { topic, capacity, eventTime, description } = draft.requiredInfo;
+  const gameUrl = additionalInfo.gameUrl || "";
+  const mentionRoleId = additionalInfo.mentionRoleId || null;
+  const expiresAt = Date.now() + draft.retentionDays * 24 * 60 * 60 * 1000;
 
   const postId = store.createPartyPost({
-    guildId: interaction.guildId,
-    channelId: interaction.channelId,
-    authorId: interaction.user.id,
-    postMessage: draft.postMessage,
+    guildId: draft.guildId,
+    channelId: draft.channelId,
+    authorId: draft.userId,
     topic,
     capacity,
     eventTime,
     description,
     gameUrl,
+    mentionRoleId,
     expiresAt,
   });
+  store.addParticipant(postId, draft.userId);
   const post = store.getPartyPost(postId);
 
-  const message = await interaction.channel.send({
-    content: post.postMessage,
-    embeds: [buildPartyEmbed(post, [])],
-    components: buildPartyButtons(post),
-    allowedMentions: { parse: ["users", "roles", "everyone"] },
-  });
+  let message;
+  try {
+    message = await interaction.channel.send({
+      content: buildPartyPostContent(post) || undefined,
+      embeds: [buildPartyEmbed(post, store.listParticipants(post.id))],
+      components: buildPartyButtons(post),
+      allowedMentions: mentionRoleId
+        ? { parse: [], roles: [mentionRoleId] }
+        : { parse: [] },
+    });
+  } catch (error) {
+    store.markPostStatus(postId, "deleted");
+    throw error;
+  }
   store.attachMessage(postId, message.id);
-  createDrafts.delete(draftId);
+  createDrafts.delete(draft.id);
 
-  await replyEphemeral(interaction, "파티 모집글을 게시했습니다.");
   void updateGameThumbnail(postId);
+  return post;
 }
 
 async function updateGuildSettings(interaction) {
@@ -196,6 +223,20 @@ async function updateGuildSettings(interaction) {
     const role = interaction.options.getRole("역할", true);
     store.removeCreatorRole(guildId, role.id);
     await replyEphemeral(interaction, `${role} 역할을 제거했습니다.`);
+    return;
+  }
+
+  if (subcommand === "멘션역할추가") {
+    const role = interaction.options.getRole("역할", true);
+    store.addMentionRole(guildId, role.id);
+    await replyEphemeral(interaction, `${role} 역할의 멘션을 허용했습니다.`);
+    return;
+  }
+
+  if (subcommand === "멘션역할제거") {
+    const role = interaction.options.getRole("역할", true);
+    store.removeMentionRole(guildId, role.id);
+    await replyEphemeral(interaction, `${role} 역할을 멘션 가능 목록에서 제거했습니다.`);
     return;
   }
 
@@ -300,28 +341,69 @@ async function extendPostFromExpiryReminder(interaction, post, days) {
 }
 
 async function handleSelectMenu(interaction) {
-  const [scope, action, draftId] = interaction.customId.split(":");
-  if (scope !== "party" || action !== "create_retention") return;
+  const [scope, action, draftId, pageText] = interaction.customId.split(":");
+  if (scope !== "party" || !["create_retention", "create_mention"].includes(action)) return;
 
-  const draft = getCreateDraft(draftId);
-  if (!draft || draft.userId !== interaction.user.id || draft.channelId !== interaction.channelId) {
+  const draft = getOwnedCreateDraft(interaction, draftId);
+  if (!draft) {
     await replyEphemeral(interaction, "파티 모집 생성 정보가 만료되었습니다. 다시 실행해 주세요.");
     return;
   }
 
-  const retentionDays = Number(interaction.values[0]);
-  if (![1, 3, 7].includes(retentionDays)) {
-    await replyEphemeral(interaction, "유지기한을 다시 선택해 주세요.");
+  if (action === "create_retention") {
+    const retentionDays = Number(interaction.values[0]);
+    if (![1, 3, 7].includes(retentionDays)) {
+      await replyEphemeral(interaction, "유지기한을 다시 선택해 주세요.");
+      return;
+    }
+    draft.retentionDays = retentionDays;
+    await interaction.showModal(buildCreateModal(draftId));
     return;
+  } else {
+    const selectedValue = interaction.values[0];
+    if (selectedValue.startsWith("page:")) {
+      await interaction.update({
+        content: "멘션 역할을 선택한 뒤 게시 유지기한을 선택해 주세요.",
+        components: buildCreateSetupComponents(
+          draftId,
+          getMentionRoleOptions(interaction),
+          { ...draft, page: Number(selectedValue.slice(5)) },
+        ),
+      });
+      return;
+    }
+    const mentionRoleId = selectedValue === "none" ? null : selectedValue;
+    const mentionRoles = getMentionRoleOptions(interaction);
+    if (mentionRoleId && !mentionRoles.some((role) => role.id === mentionRoleId)) {
+      await replyEphemeral(interaction, "이 역할은 모집글에서 멘션할 수 없습니다.");
+      return;
+    }
+    draft.mentionRoleId = mentionRoleId;
   }
 
-  await interaction.showModal(buildCreateModal(draftId, retentionDays));
-  scheduleDelete(() => draft.sourceInteraction.deleteReply(), 1_000);
+  await interaction.update({
+    content: "멘션 역할을 선택한 뒤 게시 유지기한을 선택해 주세요.",
+    components: buildCreateSetupComponents(
+      draftId,
+      getMentionRoleOptions(interaction),
+      { ...draft, page: Number(pageText) || 0 },
+    ),
+  });
 }
 
 async function toggleParticipant(interaction, post) {
+  if (interaction.user.id === post.authorId) {
+    await replyEphemeral(interaction, "모집 작성자는 참가를 취소할 수 없습니다.");
+    return;
+  }
+
   if (store.isParticipant(post.id, interaction.user.id)) {
     await interaction.showModal(buildLeaveModal(post.id));
+    return;
+  }
+
+  if (Date.now() >= post.expiresAt) {
+    await replyEphemeral(interaction, "게시 유지기한이 지나 더 이상 참가할 수 없습니다.");
     return;
   }
 
@@ -336,11 +418,11 @@ async function toggleParticipant(interaction, post) {
 }
 
 async function handleModal(interaction) {
-  const [scope, action, postIdText, extraText] = interaction.customId.split(":");
+  const [scope, action, postIdText] = interaction.customId.split(":");
   if (scope !== "party") return;
 
   if (action === "create_modal") {
-    await submitPostCreate(interaction, postIdText, Number(extraText));
+    await submitPostCreate(interaction, postIdText);
     return;
   }
 
@@ -422,7 +504,7 @@ async function submitRecruitmentCancel(interaction, post) {
 
   if (store.getSettings(post.guildId).dmNotificationsEnabled) {
     await Promise.all(
-      participants.map((participant) =>
+      participants.filter((participant) => participant.userId !== post.authorId).map((participant) =>
         safeDm(
           participant.userId,
           buildRecruitmentCancelDmMessage(post, reason),
@@ -445,7 +527,7 @@ async function refreshPartyMessage(postId) {
 
   const participants = store.listParticipants(post.id);
   await message.edit({
-    content: post.postMessage,
+    content: buildPartyPostContent(post) || null,
     embeds: [buildPartyEmbed(post, participants)],
     components: buildPartyButtons(post),
     allowedMentions: { parse: [] },
@@ -633,18 +715,45 @@ function buildExpiryReminderDmMessage(post) {
   return `[${post.topic}] 모집이 12시간 뒤 종료됩니다.`;
 }
 
-function createDraft(interaction, postMessage) {
+function createDraft(interaction) {
   cleanupCreateDrafts();
   const draftId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   createDrafts.set(draftId, {
+    id: draftId,
     userId: interaction.user.id,
     guildId: interaction.guildId,
     channelId: interaction.channelId,
-    postMessage,
+    retentionDays: null,
+    mentionRoleId: null,
     sourceInteraction: interaction,
     expiresAt: Date.now() + 10 * 60 * 1000,
   });
   return draftId;
+}
+
+function getOwnedCreateDraft(interaction, draftId) {
+  const draft = getCreateDraft(draftId);
+  if (!draft || draft.userId !== interaction.user.id || draft.channelId !== interaction.channelId) {
+    return null;
+  }
+  return draft;
+}
+
+function buildPartyPostContent(post) {
+  if (post.mentionRoleId) return `<@&${post.mentionRoleId}>`;
+  return post.postMessage || "";
+}
+
+function getMentionRoleOptions(interaction) {
+  const allowedRoleIds = store.listMentionRoles(interaction.guildId);
+  return [...interaction.guild.roles.cache.values()]
+    .filter((role) =>
+      role.id !== interaction.guildId &&
+      !role.managed &&
+      (allowedRoleIds.length === 0 || allowedRoleIds.includes(role.id)),
+    )
+    .sort((left, right) => right.position - left.position)
+    .map((role) => ({ id: role.id, name: role.name }));
 }
 
 function getCreateDraft(draftId) {
@@ -695,12 +804,14 @@ function renderSettings(guildId) {
   const settings = store.getSettings(guildId);
   const channels = store.listAllowedChannels(guildId);
   const roles = store.listCreatorRoles(guildId);
+  const mentionRoles = store.listMentionRoles(guildId);
 
   return [
     `자동 삭제: ${settings.autoDeleteEnabled ? "켜짐" : "꺼짐"}`,
     `DM 알림: ${settings.dmNotificationsEnabled ? "켜짐" : "꺼짐"}`,
     `허용 채널: ${channels.length ? channels.map((id) => `<#${id}>`).join(", ") : "제한 없음"}`,
     `생성 가능 역할: ${roles.length ? roles.map((id) => `<@&${id}>`).join(", ") : "제한 없음"}`,
+    `멘션 가능 역할: ${mentionRoles.length ? mentionRoles.map((id) => `<@&${id}>`).join(", ") : "제한 없음"}`,
   ].join("\n");
 }
 
