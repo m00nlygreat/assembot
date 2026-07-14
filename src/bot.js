@@ -32,6 +32,7 @@ const createDrafts = new Map();
 const EPHEMERAL_DELETE_MS = 10_000;
 const EXPIRED_POST_CHECK_MS = 30 * 60 * 1000;
 const EXPIRY_WARNING_WINDOW_MS = 12 * 60 * 60 * 1000;
+const PARTICIPANT_CANCEL_REASON_GRACE_MS = 5 * 60 * 1000;
 const AUTO_DELETE_NOTICE = "(10초 뒤 삭제)";
 
 client.once(Events.ClientReady, (readyClient) => {
@@ -405,7 +406,12 @@ async function toggleParticipant(interaction, post) {
     return;
   }
 
-  if (store.isParticipant(post.id, interaction.user.id)) {
+  const participant = store.getParticipant(post.id, interaction.user.id);
+  if (participant) {
+    if (Date.now() - participant.joinedAt <= PARTICIPANT_CANCEL_REASON_GRACE_MS) {
+      await leaveParticipant(interaction, post, "");
+      return;
+    }
     await interaction.showModal(buildLeaveModal(post.id));
     return;
   }
@@ -462,6 +468,10 @@ async function handleModal(interaction) {
 
 async function submitParticipantLeave(interaction, post) {
   const reason = interaction.fields.getTextInputValue("reason").trim();
+  await leaveParticipant(interaction, post, reason);
+}
+
+async function leaveParticipant(interaction, post, reason) {
   if (!store.isParticipant(post.id, interaction.user.id)) {
     await replyEphemeral(interaction, "현재 참가 상태가 아닙니다.");
     return;
@@ -470,7 +480,12 @@ async function submitParticipantLeave(interaction, post) {
   store.removeParticipant(post.id, interaction.user.id, reason);
   await refreshPartyMessage(post.id);
   await replyEphemeral(interaction, "참가를 취소했습니다.");
-  await sendPartyThreadMessage(post, `${interaction.user}님이 참가를 취소했습니다.\n사유: ${reason}`);
+  await sendPartyThreadMessage(
+    post,
+    reason
+      ? `${interaction.user}님이 참가를 취소했습니다.\n사유: ${reason}`
+      : `${interaction.user}님이 참가를 취소했습니다.`,
+  );
   await notifyAuthor(
     post,
     buildParticipantLeaveDmMessage(post, interaction.user.id, reason),
@@ -708,7 +723,8 @@ function buildJoinDmMessage(post, userId) {
 }
 
 function buildParticipantLeaveDmMessage(post, userId, reason) {
-  return `[${post.topic}] 참가 취소: <@${userId}>\n사유: ${reason}`;
+  const message = `[${post.topic}] 참가 취소: <@${userId}>`;
+  return reason ? `${message}\n사유: ${reason}` : message;
 }
 
 function buildRecruitmentCancelDmMessage(post, reason) {

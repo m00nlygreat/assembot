@@ -320,6 +320,15 @@ export class Store {
     );
   }
 
+  getParticipant(postId, userId) {
+    const participant = this.db
+      .prepare("SELECT user_id, joined_at FROM participants WHERE post_id = ? AND user_id = ?")
+      .get(postId, userId);
+    return participant
+      ? { userId: participant.user_id, joinedAt: participant.joined_at }
+      : null;
+  }
+
   listParticipants(postId) {
     return this.db
       .prepare("SELECT user_id, joined_at FROM participants WHERE post_id = ? ORDER BY joined_at ASC")
