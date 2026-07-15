@@ -313,6 +313,41 @@ async function handleButton(interaction) {
 
   const postId = Number(postIdText);
   const post = store.getPartyPost(postId);
+
+  if (action === "thread_delete") {
+    if (!post) {
+      await replyEphemeral(interaction, "모집글을 찾을 수 없습니다.");
+      return;
+    }
+    if (!canManagePost(interaction.member, post)) {
+      await replyEphemeral(interaction, "모집 작성자 또는 서버 관리자만 사용할 수 있습니다.");
+      return;
+    }
+    await deferEphemeral(interaction);
+    const deleted = await safeDeleteThread(post);
+    await editEphemeral(interaction, deleted ? "스레드를 삭제했습니다." : "스레드를 삭제하지 못했습니다.");
+    return;
+  }
+
+  if (action === "delete") {
+    if (!post) {
+      await replyEphemeral(interaction, "모집글을 찾을 수 없습니다.");
+      return;
+    }
+    if (!canManagePost(interaction.member, post)) {
+      await replyEphemeral(interaction, "모집 작성자 또는 서버 관리자만 사용할 수 있습니다.");
+      return;
+    }
+    await deferEphemeral(interaction);
+    await sendPartyThreadMessage(post, `${interaction.user}님이 모집글을 삭제했습니다.`);
+    store.markPostStatus(post.id, "deleted");
+    await refreshPartyPresentationSafely(post.id);
+    const deleted = await safeDeleteMessage(post);
+    if (!deleted) await refreshPartyPresentationSafely(post.id);
+    await editEphemeral(interaction, "모집글을 삭제했습니다.");
+    return;
+  }
+
   if (!post || post.status !== "active") {
     await replyEphemeral(interaction, "이미 종료된 모집입니다.");
     return;
@@ -359,14 +394,6 @@ async function handleButton(interaction) {
     return;
   }
 
-  if (action === "delete") {
-    await deferEphemeral(interaction);
-    await sendPartyThreadMessage(post, `${interaction.user}님이 모집글을 삭제했습니다.`);
-    store.markPostStatus(post.id, "deleted");
-    const deleted = await safeDeleteMessage(post);
-    if (!deleted) await refreshPartyPresentationSafely(post.id);
-    await editEphemeral(interaction, "모집글을 삭제했습니다.");
-  }
 }
 
 async function deletePostFromExpiryReminder(interaction, post) {
@@ -610,7 +637,10 @@ async function cancelRecruitment(interaction, post, reason, participants = store
     );
   }
 
-  const deleted = await safeDeleteMessage(post);
+  const settings = store.getSettings(post.guildId);
+  const deleted = settings.autoDeleteEnabled
+    ? await safeDeleteMessage(post)
+    : false;
   if (!deleted) await refreshPartyPresentationSafely(post.id);
   await editEphemeral(
     interaction,
@@ -1052,6 +1082,22 @@ async function safeDeleteMessage(post) {
     if (isDiscordMissingResource(error)) return true;
     store.recordSyncFailure(post.id, "message_delete", error);
     logPresentationError(store.getPartyPost(post.id), "message_delete", error);
+    return false;
+  }
+}
+
+async function safeDeleteThread(post) {
+  if (!post.threadId) return true;
+
+  try {
+    const thread = await client.channels.fetch(post.threadId);
+    if (!thread) return true;
+    await thread.delete("모집 스레드 삭제");
+    return true;
+  } catch (error) {
+    if (isDiscordMissingResource(error)) return true;
+    store.recordSyncFailure(post.id, "thread_delete", error);
+    logPresentationError(post, "thread_delete", error);
     return false;
   }
 }

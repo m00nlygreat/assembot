@@ -55,7 +55,20 @@ test("메인 글에는 참가·게임 정보 버튼을 두고 고정 댓글에�
     buildPartyButtons(closedPost)[0].components.map((button) => button.data.label),
     ["게임 정보"],
   );
-  assert.deepEqual(buildThreadInfoButtons(closedPost), []);
+  const closedThreadButtons = buildThreadInfoButtons(closedPost);
+  assert.deepEqual(
+    closedThreadButtons[0].components.map((button) => button.data.label),
+    ["모집 삭제"],
+  );
+  assert.equal(closedThreadButtons[0].components[0].data.custom_id, "party:delete:1");
+
+  const deletedPost = { ...closedPost, status: "deleted" };
+  const deletedThreadButtons = buildThreadInfoButtons(deletedPost);
+  assert.deepEqual(
+    deletedThreadButtons[0].components.map((button) => button.data.label),
+    ["스레드 삭제"],
+  );
+  assert.equal(deletedThreadButtons[0].components[0].data.custom_id, "party:thread_delete:1");
 
   const withoutGameUrl = { id: 2, status: "active", expiryEnabled: false, gameUrl: null };
   const disabledGameButton = buildPartyButtons(withoutGameUrl)[0].components[1];

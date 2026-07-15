@@ -40,7 +40,27 @@ export function buildPartyButtons(post, now = Date.now()) {
 
 export function buildThreadInfoButtons(post, now = Date.now()) {
   const closed = post.status !== "active" || (post.expiryEnabled && post.expiresAt <= now);
-  if (closed) return [];
+  if (post.status === "deleted") {
+    return [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`party:thread_delete:${post.id}`)
+          .setLabel("스레드 삭제")
+          .setStyle(ButtonStyle.Danger),
+      ),
+    ];
+  }
+
+  if (closed) {
+    return [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`party:delete:${post.id}`)
+          .setLabel("모집 삭제")
+          .setStyle(ButtonStyle.Danger),
+      ),
+    ];
+  }
 
   return [
     new ActionRowBuilder().addComponents(
