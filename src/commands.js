@@ -66,8 +66,14 @@ export const commands = [
     )
     .addSubcommand((subcommand) =>
       subcommand
+        .setName("유지기한")
+        .setDescription("새 모집에서 게시 유지기한을 사용할지 설정합니다.")
+        .addBooleanOption((option) => option.setName("사용").setDescription("사용 여부").setRequired(true)),
+    )
+    .addSubcommand((subcommand) =>
+      subcommand
         .setName("자동삭제")
-        .setDescription("유지기한 만료 자동 삭제를 켜거나 끕니다.")
+        .setDescription("유지기한이 지난 모집글의 자동 삭제를 설정합니다.")
         .addBooleanOption((option) => option.setName("사용").setDescription("사용 여부").setRequired(true)),
     )
     .addSubcommand((subcommand) =>

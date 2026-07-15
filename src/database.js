@@ -15,6 +15,7 @@ export class Store {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS guild_settings (
         guild_id TEXT PRIMARY KEY,
+        expiry_enabled INTEGER NOT NULL DEFAULT 1,
         auto_delete_enabled INTEGER NOT NULL DEFAULT 1,
         dm_notifications_enabled INTEGER NOT NULL DEFAULT 1,
         updated_at INTEGER NOT NULL
@@ -82,6 +83,14 @@ export class Store {
       CREATE INDEX IF NOT EXISTS idx_party_posts_expiry
         ON party_posts(status, expires_at);
     `);
+    const addedGuildExpirySetting = this.addColumnIfMissing(
+      "guild_settings",
+      "expiry_enabled",
+      "INTEGER NOT NULL DEFAULT 1",
+    );
+    if (addedGuildExpirySetting) {
+      this.db.exec("UPDATE guild_settings SET expiry_enabled = auto_delete_enabled");
+    }
     this.addColumnIfMissing("party_posts", "thread_id", "TEXT");
     this.addColumnIfMissing("party_posts", "post_message", "TEXT NOT NULL DEFAULT ''");
     this.addColumnIfMissing("party_posts", "expiry_reminded_at", "INTEGER");
@@ -111,8 +120,9 @@ export class Store {
 
   addColumnIfMissing(tableName, columnName, definition) {
     const columns = this.db.prepare(`PRAGMA table_info(${tableName})`).all();
-    if (columns.some((column) => column.name === columnName)) return;
+    if (columns.some((column) => column.name === columnName)) return false;
     this.db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+    return true;
   }
 
   now() {
@@ -131,6 +141,7 @@ export class Store {
       .run(guildId, now);
     return {
       guildId,
+      expiryEnabled: true,
       autoDeleteEnabled: true,
       dmNotificationsEnabled: true,
     };
@@ -138,7 +149,13 @@ export class Store {
 
   setSetting(guildId, key, enabled) {
     this.getSettings(guildId);
-    const column = key === "auto_delete" ? "auto_delete_enabled" : "dm_notifications_enabled";
+    const columns = {
+      expiry: "expiry_enabled",
+      auto_delete: "auto_delete_enabled",
+      dm_notifications: "dm_notifications_enabled",
+    };
+    const column = columns[key];
+    if (!column) throw new Error(`Unknown setting: ${key}`);
     this.db
       .prepare(`UPDATE guild_settings SET ${column} = ?, updated_at = ? WHERE guild_id = ?`)
       .run(enabled ? 1 : 0, this.now(), guildId);
@@ -541,6 +558,7 @@ export class Store {
 function normalizeSettings(row) {
   return {
     guildId: row.guild_id,
+    expiryEnabled: Boolean(row.expiry_enabled),
     autoDeleteEnabled: Boolean(row.auto_delete_enabled),
     dmNotificationsEnabled: Boolean(row.dm_notifications_enabled),
   };

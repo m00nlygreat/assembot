@@ -33,6 +33,17 @@ export function buildPartyButtons(post, now = Date.now()) {
         .setCustomId(`party:join:${post.id}`)
         .setLabel("참가/취소")
         .setStyle(ButtonStyle.Primary),
+      gameInfoButton,
+    ),
+  ];
+}
+
+export function buildThreadInfoButtons(post, now = Date.now()) {
+  const closed = post.status !== "active" || (post.expiryEnabled && post.expiresAt <= now);
+  if (closed) return [];
+
+  return [
+    new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`party:edit:${post.id}`)
         .setLabel("수정")
@@ -41,7 +52,6 @@ export function buildPartyButtons(post, now = Date.now()) {
         .setCustomId(`party:cancel:${post.id}`)
         .setLabel("모집 취소")
         .setStyle(ButtonStyle.Danger),
-      gameInfoButton,
     ),
   ];
 }
@@ -181,7 +191,7 @@ export function buildCreateModal(draftId) {
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId("game_url")
-          .setLabel("게임 소개 URL")
+          .setLabel("게임 소개 URL (선택사항)")
           .setStyle(TextInputStyle.Short)
           .setRequired(false)
           .setMaxLength(500),
@@ -249,7 +259,7 @@ export function buildEditModal(post) {
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId("game_url")
-          .setLabel("게임 소개 URL")
+          .setLabel("게임 소개 URL (선택사항)")
           .setStyle(TextInputStyle.Short)
           .setRequired(false)
           .setMaxLength(500)

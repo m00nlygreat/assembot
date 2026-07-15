@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { Store } from "../src/database.js";
 
@@ -32,6 +33,8 @@ function createPost(store) {
 
 test("새 동기화 컬럼과 부분 고유 인덱스를 반복 마이그레이션한다", () => withStore((store) => {
   store.migrate();
+  const settingColumns = store.db.prepare("PRAGMA table_info(guild_settings)").all().map((column) => column.name);
+  assert.ok(settingColumns.includes("expiry_enabled"));
   const columns = store.db.prepare("PRAGMA table_info(party_posts)").all().map((column) => column.name);
   for (const name of [
     "thread_info_message_id",
@@ -46,6 +49,53 @@ test("새 동기화 컬럼과 부분 고유 인덱스를 반복 마이그레이�
   ]) assert.ok(columns.includes(name));
   const indexes = store.db.prepare("PRAGMA index_list(party_posts)").all().map((index) => index.name);
   assert.ok(indexes.includes("idx_party_posts_thread_info_message_id"));
+}));
+
+test("기존 서버의 유지기한 설정은 자동 삭제 설정값을 이어받아 마이그레이션한다", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "assembot-legacy-test-"));
+  const databasePath = path.join(directory, "legacy.sqlite");
+  const legacy = new DatabaseSync(databasePath);
+  legacy.exec(`
+    CREATE TABLE guild_settings (
+      guild_id TEXT PRIMARY KEY,
+      auto_delete_enabled INTEGER NOT NULL DEFAULT 1,
+      dm_notifications_enabled INTEGER NOT NULL DEFAULT 1,
+      updated_at INTEGER NOT NULL
+    );
+    INSERT INTO guild_settings (guild_id, auto_delete_enabled, dm_notifications_enabled, updated_at)
+    VALUES ('guild', 0, 1, 0);
+  `);
+  legacy.close();
+
+  const store = new Store(databasePath);
+  try {
+    assert.equal(store.getSettings("guild").expiryEnabled, false);
+    assert.equal(store.getSettings("guild").autoDeleteEnabled, false);
+  } finally {
+    store.db.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("유지기한과 자동 삭제 설정을 서로 독립적으로 저장한다", () => withStore((store) => {
+  assert.deepEqual(store.getSettings("guild"), {
+    guildId: "guild",
+    expiryEnabled: true,
+    autoDeleteEnabled: true,
+    dmNotificationsEnabled: true,
+  });
+
+  store.setSetting("guild", "expiry", false);
+  assert.equal(store.getSettings("guild").expiryEnabled, false);
+  assert.equal(store.getSettings("guild").autoDeleteEnabled, true);
+
+  store.setSetting("guild", "auto_delete", false);
+  assert.equal(store.getSettings("guild").expiryEnabled, false);
+  assert.equal(store.getSettings("guild").autoDeleteEnabled, false);
+
+  store.setSetting("guild", "expiry", true);
+  assert.equal(store.getSettings("guild").expiryEnabled, true);
+  assert.equal(store.getSettings("guild").autoDeleteEnabled, false);
 }));
 
 test("참가·취소·수정·연장을 같은 트랜잭션 revision에 반영한다", () => withStore((store) => {

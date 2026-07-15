@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildThreadInfo } from "../src/thread-info.js";
-import { buildPartyButtons } from "../src/ui.js";
+import { buildPartyButtons, buildThreadInfoButtons } from "../src/ui.js";
 
 test("고정 모집 정보는 2,000자 안에서 멘션 토큰 단위로 축약한다", () => {
   const post = {
@@ -37,23 +37,28 @@ test("저장되지 않은 요소를 고정 댓글에 추측해 넣지 않는다"
   assert.doesNotMatch(content, /\*\*종료\*\*/);
 });
 
-test("종료 모집에서는 상태 변경 버튼을 제거하고 읽기 전용 링크만 유지한다", () => {
-  const active = buildPartyButtons({ id: 1, status: "active", expiryEnabled: false, gameUrl: null });
-  assert.equal(active[0].components.length, 4);
-  const closedWithLink = buildPartyButtons({
+test("메인 글에는 참가·게임 정보 버튼을 두고 고정 댓글에는 관리 버튼을 둔다", () => {
+  const activePost = { id: 1, status: "active", expiryEnabled: false, gameUrl: "https://example.com/game" };
+  const mainButtons = buildPartyButtons(activePost);
+  const threadButtons = buildThreadInfoButtons(activePost);
+  assert.deepEqual(mainButtons[0].components.map((button) => button.data.label), ["참가/취소", "게임 정보"]);
+  assert.deepEqual(threadButtons[0].components.map((button) => button.data.label), ["수정", "모집 취소"]);
+
+  const closedPost = {
     id: 1,
     status: "expired",
     expiryEnabled: true,
     expiresAt: 0,
     gameUrl: "https://example.com/game",
-  });
-  assert.equal(closedWithLink[0].components.length, 1);
-  assert.equal(closedWithLink[0].components[0].data.label, "게임 정보");
-  const closedWithoutLink = buildPartyButtons({
-    id: 1,
-    status: "canceled",
-    expiryEnabled: false,
-    gameUrl: null,
-  });
-  assert.deepEqual(closedWithoutLink, []);
+  };
+  assert.deepEqual(
+    buildPartyButtons(closedPost)[0].components.map((button) => button.data.label),
+    ["게임 정보"],
+  );
+  assert.deepEqual(buildThreadInfoButtons(closedPost), []);
+
+  const withoutGameUrl = { id: 2, status: "active", expiryEnabled: false, gameUrl: null };
+  const disabledGameButton = buildPartyButtons(withoutGameUrl)[0].components[1];
+  assert.equal(disabledGameButton.data.label, "게임 정보");
+  assert.equal(disabledGameButton.data.disabled, true);
 });

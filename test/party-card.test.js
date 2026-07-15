@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  CARD_HEIGHT,
   CARD_WIDTH,
   createPartyDisplayModel,
   escapeXml,
@@ -37,6 +36,10 @@ function makeParticipants(count = 18) {
   }));
 }
 
+function getSvgHeight(svg) {
+  return Number(svg.match(/^<svg[^>]* height="(\d+)"/)?.[1]);
+}
+
 test("닉네임을 grapheme 안전 텍스트로 정규화하고 XML 이스케이프한다", () => {
   assert.equal(normalizeText("  달빛\n\t검사\u0000  "), "달빛 검사");
   assert.equal(escapeXml("<&\"'>"), "&lt;&amp;&quot;&apos;&gt;");
@@ -68,15 +71,24 @@ test("대표 이미지·유지기한 조합을 PNG로 결정적으로 렌더링�
       const second = await renderPartyCard(input);
       assert.equal(first.png.subarray(1, 4).toString(), "PNG");
       assert.deepEqual(first.png, second.png);
-      assert.ok(first.svg.includes(`width="${CARD_WIDTH}" height="${CARD_HEIGHT}" viewBox="0 0 ${CARD_WIDTH} ${CARD_HEIGHT}"`));
+      const cardHeight = getSvgHeight(first.svg);
+      assert.ok(cardHeight > 0);
+      assert.ok(first.svg.includes(`width="${CARD_WIDTH}" height="${cardHeight}" viewBox="0 0 ${CARD_WIDTH} ${cardHeight}"`));
+      assert.equal(first.png.readUInt32BE(16), CARD_WIDTH);
+      assert.equal(first.png.readUInt32BE(20), cardHeight);
       const cardSurface = first.svg.match(/<rect id="card-surface"[^>]*\/>/)?.[0] || "";
       assert.ok(cardSurface);
       assert.equal(cardSurface.includes("stroke="), false);
       assert.equal(cardSurface.includes("rx="), false);
-      assert.ok(cardSurface.includes('x="0" y="0" width="1200" height="840"'));
+      assert.ok(cardSurface.includes(`x="0" y="0" width="1200" height="${cardHeight}"`));
       assert.equal(first.svg.includes('data-field="coverImage"'), hasCover);
       assert.equal(first.svg.includes('data-field="expiry"'), false);
       assert.equal(first.svg.includes('data-field="coverDivider" data-variant="opaque"'), hasCover);
+      if (hasCover) {
+        assert.ok(first.svg.includes(`<image x="682" y="0" width="518" height="${cardHeight}"`));
+        assert.ok(first.svg.includes(`d="M726 0H682V${cardHeight}H770Z"`));
+        assert.ok(first.svg.includes('data-field="recruitmentInfo" transform="translate(30 0)"'));
+      }
       assert.ok(first.svg.includes('data-field="topic"'));
       const expectedStatus = expiryEnabled ? "모집 중 (1일)" : "모집 중";
       assert.match(first.svg, new RegExp(`id="participants"[\\s\\S]*?id="status"[\\s\\S]*?${expectedStatus.replace(/[()]/g, "\\$&")}[\\s\\S]*?id="participant-count"`));
@@ -95,6 +107,38 @@ test("대표 이미지·유지기한 조합을 PNG로 결정적으로 렌더링�
       assert.ok(first.svg.includes('viewBox="0 0 36 36"'));
     }
   }
+});
+
+test("내용과 참가자 줄 수에 맞춰 이미지 높이를 조정하고 설명을 최대 세 줄 표시한다", async () => {
+  const longDescription = "긴 설명이 여러 줄로 자연스럽게 배치되는지 확인하기 위한 문장입니다. ".repeat(20);
+  const scenarios = [
+    { participants: [], description: "짧은 설명" },
+    { participants: makeParticipants(1), description: "짧은 설명" },
+    { participants: makeParticipants(8), description: "짧은 설명" },
+    { participants: makeParticipants(8), description: longDescription },
+  ];
+  const heights = [];
+
+  for (const scenario of scenarios) {
+    const model = createPartyDisplayModel(
+      makePost({ description: scenario.description }),
+      scenario.participants.length,
+      NOW,
+    );
+    const { svg, png } = await renderPartyCard({ model, participants: scenario.participants, now: NOW });
+    const height = getSvgHeight(svg);
+    heights.push(height);
+    assert.equal(png.readUInt32BE(20), height);
+
+    if (scenario.description === longDescription) {
+      const descriptionGroup = svg.match(/<g id="description"[^>]*>([\s\S]*?)<\/g>/)?.[1] || "";
+      assert.equal((descriptionGroup.match(/<text /g) || []).length, 9);
+    }
+  }
+
+  assert.ok(heights[0] < heights[1]);
+  assert.ok(heights[1] < heights[2]);
+  assert.ok(heights[2] < heights[3]);
 });
 
 test("종료 모델은 종료 문구를 표시한다", async () => {

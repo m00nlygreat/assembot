@@ -20,6 +20,7 @@ import {
   renderPartyCard,
 } from "./party-card.js";
 import { buildThreadInfo } from "./thread-info.js";
+import { requiresRecruitmentCancelReason } from "./party-policy.js";
 import {
   buildCreateSetupComponents,
   buildCreateModal,
@@ -28,6 +29,7 @@ import {
   buildLeaveModal,
   buildPartyButtons,
   buildRecruitmentCancelModal,
+  buildThreadInfoButtons,
 } from "./ui.js";
 
 const config = loadConfig();
@@ -291,6 +293,13 @@ async function updateGuildSettings(interaction) {
     return;
   }
 
+  if (subcommand === "유지기한") {
+    const enabled = interaction.options.getBoolean("사용", true);
+    store.setSetting(guildId, "expiry", enabled);
+    await replyEphemeral(interaction, `유지기한 사용을 ${enabled ? "켰습니다" : "껐습니다"}.`);
+    return;
+  }
+
   if (subcommand === "dm알림") {
     const enabled = interaction.options.getBoolean("사용", true);
     store.setSetting(guildId, "dm_notifications", enabled);
@@ -341,7 +350,12 @@ async function handleButton(interaction) {
   }
 
   if (action === "cancel") {
-    await interaction.showModal(buildRecruitmentCancelModal(post.id));
+    const participants = store.listParticipants(post.id);
+    if (requiresRecruitmentCancelReason(participants, post.authorId)) {
+      await interaction.showModal(buildRecruitmentCancelModal(post.id));
+      return;
+    }
+    await cancelRecruitment(interaction, post, "", participants);
     return;
   }
 
@@ -569,16 +583,25 @@ async function submitPostEdit(interaction, post) {
 
 async function submitRecruitmentCancel(interaction, post) {
   const reason = interaction.fields.getTextInputValue("reason").trim();
-  const participants = store.listParticipants(post.id);
+  await cancelRecruitment(interaction, post, reason);
+}
+
+async function cancelRecruitment(interaction, post, reason, participants = store.listParticipants(post.id)) {
+  const recipients = participants.filter((participant) => participant.userId !== post.authorId);
 
   await deferEphemeral(interaction);
   store.addCancellation(post.id, interaction.user.id, "recruitment_cancel", reason);
-  await sendPartyThreadMessage(post, `${interaction.user}님이 모집을 취소했습니다.\n사유: ${reason}`);
+  await sendPartyThreadMessage(
+    post,
+    reason
+      ? `${interaction.user}님이 모집을 취소했습니다.\n사유: ${reason}`
+      : `${interaction.user}님이 모집을 취소했습니다.`,
+  );
   store.markPostStatus(post.id, "canceled");
 
   if (store.getSettings(post.guildId).dmNotificationsEnabled) {
     await Promise.all(
-      participants.filter((participant) => participant.userId !== post.authorId).map((participant) =>
+      recipients.map((participant) =>
         safeDm(
           participant.userId,
           buildRecruitmentCancelDmMessage(post, reason),
@@ -589,7 +612,12 @@ async function submitRecruitmentCancel(interaction, post) {
 
   const deleted = await safeDeleteMessage(post);
   if (!deleted) await refreshPartyPresentationSafely(post.id);
-  await editEphemeral(interaction, "모집을 취소하고 참가 예정자에게 알림을 보냈습니다.");
+  await editEphemeral(
+    interaction,
+    recipients.length
+      ? "모집을 취소하고 참가 예정자에게 알림을 보냈습니다."
+      : "모집을 취소했습니다.",
+  );
 }
 
 function refreshPartyPresentation(postId) {
@@ -755,11 +783,13 @@ async function synchronizeThreadInfo(snapshot, message) {
   if (!infoMessage) {
     infoMessage = await thread.send({
       content: buildThreadInfo(post, participants),
+      components: buildThreadInfoButtons(post),
       allowedMentions: { parse: [] },
     });
   } else {
     await infoMessage.edit({
       content: buildThreadInfo(post, participants),
+      components: buildThreadInfoButtons(post),
       allowedMentions: { parse: [] },
     });
   }
@@ -978,7 +1008,7 @@ async function sendExpiryReminderDms() {
 
   await Promise.allSettled(posts.map(async (post) => {
     const settings = store.getSettings(post.guildId);
-    if (!settings.autoDeleteEnabled || !settings.dmNotificationsEnabled) return;
+    if (!settings.dmNotificationsEnabled) return;
 
     const sent = await safeDm(post.authorId, {
       content: buildExpiryReminderDmMessage(post),
@@ -996,15 +1026,16 @@ async function deleteExpiredPosts() {
 
   await Promise.allSettled(expiredPosts.map(async (post) => {
     const settings = store.getSettings(post.guildId);
-    if (!settings.autoDeleteEnabled) return;
-
     store.markPostStatus(post.id, "expired");
-    const deleted = await safeDeleteMessage(post);
+    let deleted = false;
+    if (settings.autoDeleteEnabled) {
+      deleted = await safeDeleteMessage(post);
+    }
     if (!deleted) await refreshPartyPresentationSafely(post.id);
     if (settings.dmNotificationsEnabled) {
       await safeDm(
         post.authorId,
-        buildExpiryDmMessage(post),
+        buildExpiryDmMessage(post, deleted),
       );
     }
   }));
@@ -1047,11 +1078,14 @@ function buildParticipantLeaveDmMessage(post, userId, reason) {
 }
 
 function buildRecruitmentCancelDmMessage(post, reason) {
-  return `[${post.topic}] 모집 취소\n사유: ${reason}`;
+  const message = `[${post.topic}] 모집 취소`;
+  return reason ? `${message}\n사유: ${reason}` : message;
 }
 
-function buildExpiryDmMessage(post) {
-  return `[${post.topic}] 유지기한 만료로 삭제됨`;
+function buildExpiryDmMessage(post, deleted) {
+  return deleted
+    ? `[${post.topic}] 유지기한 만료로 삭제됨`
+    : `[${post.topic}] 유지기한 만료로 모집 종료됨`;
 }
 
 function buildExpiryReminderDmMessage(post) {
@@ -1067,7 +1101,7 @@ function createDraft(interaction) {
     userId: interaction.user.id,
     guildId: interaction.guildId,
     channelId: interaction.channelId,
-    expiryEnabled: settings.autoDeleteEnabled,
+    expiryEnabled: settings.expiryEnabled,
     retentionDays: null,
     mentionRoleId: null,
     sourceInteraction: interaction,
@@ -1158,6 +1192,7 @@ function renderSettings(guildId) {
   const mentionRoles = store.listMentionRoles(guildId);
 
   return [
+    `유지기한 사용: ${settings.expiryEnabled ? "켜짐" : "꺼짐"}`,
     `자동 삭제: ${settings.autoDeleteEnabled ? "켜짐" : "꺼짐"}`,
     `DM 알림: ${settings.dmNotificationsEnabled ? "켜짐" : "꺼짐"}`,
     `허용 채널: ${channels.length ? channels.map((id) => `<#${id}>`).join(", ") : "제한 없음"}`,
