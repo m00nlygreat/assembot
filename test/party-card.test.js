@@ -52,7 +52,7 @@ test("참가자 칩을 두 줄에 배치하고 숨긴 전체 인원을 +n으로 
   assert.ok(shown.length > 0 && shown.length < participants.length);
   assert.equal(plan.omittedCount, participants.length - shown.length);
   assert.equal(plan.overflow.label, `+${plan.omittedCount}`);
-  assert.ok(plan.rows.every((row) => row.every((chip) => chip.width <= 319)));
+  assert.ok(plan.rows.every((row) => row.every((chip) => chip.width <= 478)));
   assert.ok(shown[1].fittedName.endsWith("…"));
 });
 
@@ -90,23 +90,41 @@ test("대표 이미지·유지기한 조합을 PNG로 결정적으로 렌더링�
         assert.ok(first.svg.includes('data-field="recruitmentInfo" transform="translate(30 0)"'));
       }
       assert.ok(first.svg.includes('data-field="topic"'));
-      const expectedStatus = expiryEnabled ? "모집 중 (1일)" : "모집 중";
-      assert.match(first.svg, new RegExp(`id="participants"[\\s\\S]*?id="status"[\\s\\S]*?${expectedStatus.replace(/[()]/g, "\\$&")}[\\s\\S]*?id="participant-count"`));
+      assert.match(first.svg, /id="topic-status" data-field="topicStatus" data-status="active" data-icon="🤘"/);
+      assert.match(first.svg, /id="participant-count" data-field="participantCount"[\s\S]*text-anchor="end"/);
+      assert.match(first.svg, /id="participant-count"[\s\S]*>8\/6</);
+      assert.equal(first.svg.includes('data-field="status"'), false);
       assert.equal(first.svg.includes('data-field="participantSummary"'), false);
       assert.ok(first.svg.includes('data-field="participantCount"'));
+      assert.equal(first.svg.includes('data-field="participantProgress"'), false);
       assert.ok(first.svg.includes('data-field="eventTime" data-variant="containerless"'));
       assert.ok(first.svg.includes('data-field="participants" data-variant="containerless"'));
       assert.equal(first.svg.includes('>일시<'), false);
       assert.equal(first.svg.includes('>게시 유지기한<'), false);
       assert.equal(first.svg.includes('2026.'), false);
       assert.equal(first.svg.includes('>1일 뒤<'), false);
-      const progressX = hasCover ? 422 : 904;
-      assert.ok(first.svg.includes(`data-field="participantCount" x="${progressX - 20}"`));
-      assert.ok(first.svg.includes(`data-field="participantProgress" x="${progressX}"`));
-      assert.ok(first.svg.includes('data-field="participantList" data-row-start="80" data-row-gap="8" data-padding="0"'));
+      assert.ok(first.svg.includes('data-field="participantList" data-row-start="0" data-row-gap="16" data-padding="0"'));
       assert.ok(first.svg.includes('viewBox="0 0 36 36"'));
     }
   }
+});
+
+test("제목과 설명을 구분한 모집 정보 텍스트 크기로 렌더링한다", async () => {
+  const participants = makeParticipants(2);
+  const model = createPartyDisplayModel(makePost(), participants.length, NOW);
+  const { svg } = await renderPartyCard({ model, participants, now: NOW });
+
+  assert.match(svg, /id="topic"[\s\S]*font-size="64"/);
+  assert.match(svg, /id="description"[\s\S]*font-size="43"/);
+  assert.match(svg, /id="event-time"[\s\S]*font-size="51"/);
+  assert.match(svg, /id="event-time"[\s\S]*<rect x="2" y="15" width="42" height="40"/);
+  assert.match(svg, /id="event-time"[\s\S]*<text x="72" y="50"/);
+  assert.match(svg, /id="topic-status" data-field="topicStatus" data-status="active" data-icon="🤘"/);
+  assert.match(svg, /id="participant-count"[\s\S]*font-size="60"/);
+  assert.match(svg, /data-field="participantList"[^>]*data-row-start="0" data-row-gap="16"/);
+  assert.match(svg, /data-user-id="1"[\s\S]*font-size="48"/);
+  assert.match(svg, /data-user-id="1"[\s\S]*width="43" height="43"/);
+  assert.match(svg, /data-user-id="2"[\s\S]*font-size="43"/);
 });
 
 test("내용과 참가자 줄 수에 맞춰 이미지 높이를 조정하고 설명을 최대 세 줄 표시한다", async () => {
@@ -146,6 +164,7 @@ test("종료 모델은 종료 문구를 표시한다", async () => {
   const participants = makeParticipants(2);
   const model = createPartyDisplayModel(post, participants.length, NOW);
   const { svg } = await renderPartyCard({ model, participants, now: NOW });
-  assert.match(svg, /모집 종료/);
+  assert.match(svg, /id="topic-status" data-field="topicStatus" data-status="closed" data-icon="✔"/);
+  assert.doesNotMatch(svg, /data-field="status"/);
   assert.match(svg, /filter="url\(#closed\)"/);
 });

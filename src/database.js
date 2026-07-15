@@ -11,6 +11,12 @@ export class Store {
     this.migrate();
   }
 
+  close() {
+    if (!this.db) return;
+    this.db.close();
+    this.db = null;
+  }
+
   migrate() {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS guild_settings (

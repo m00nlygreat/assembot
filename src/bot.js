@@ -49,13 +49,16 @@ const PRESENTATION_RECONCILE_MS = 60 * 1000;
 const EXPIRY_WARNING_WINDOW_MS = 12 * 60 * 60 * 1000;
 const PARTICIPANT_CANCEL_REASON_GRACE_MS = 5 * 60 * 1000;
 const AUTO_DELETE_NOTICE = "(10초 뒤 삭제)";
+let expiryJobInterval = null;
+let presentationReconcileInterval = null;
+let shutdownPromise = null;
 
 client.once(Events.ClientReady, (readyClient) => {
   console.log(`Logged in as ${readyClient.user.tag}.`);
-  setInterval(() => {
+  expiryJobInterval = setInterval(() => {
     void processExpiryJobs().catch((error) => console.error("expiry_jobs_failed", error));
   }, EXPIRED_POST_CHECK_MS);
-  setInterval(() => {
+  presentationReconcileInterval = setInterval(() => {
     void reconcilePartyPresentations().catch((error) => console.error("presentation_reconcile_failed", error));
   }, PRESENTATION_RECONCILE_MS);
   void processExpiryJobs().catch((error) => console.error("expiry_jobs_failed", error));
@@ -87,6 +90,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
     await safeInteractionReply(interaction, "처리 중 문제가 발생했습니다.");
   }
 });
+
+process.once("SIGINT", () => requestShutdown("SIGINT"));
+process.once("SIGTERM", () => requestShutdown("SIGTERM"));
+process.once("SIGBREAK", () => requestShutdown("SIGBREAK"));
 
 async function handleCommand(interaction) {
   if (!interaction.inGuild()) {
@@ -404,7 +411,11 @@ async function deletePostFromExpiryReminder(interaction, post) {
 
   store.markPostStatus(post.id, "deleted");
   const deleted = await safeDeleteMessage(post);
-  if (!deleted) await refreshPartyPresentationSafely(post.id);
+  if (deleted) {
+    await refreshThreadInfoSafely(post.id);
+  } else {
+    await refreshPartyPresentationSafely(post.id);
+  }
   await interaction.update({
     content: `파티 모집 "${post.topic}"을 지금 삭제했습니다.`,
     components: [],
@@ -641,7 +652,12 @@ async function cancelRecruitment(interaction, post, reason, participants = store
   const deleted = settings.autoDeleteEnabled
     ? await safeDeleteMessage(post)
     : false;
-  if (!deleted) await refreshPartyPresentationSafely(post.id);
+  if (deleted) {
+    store.markPostStatus(post.id, "deleted");
+    await refreshThreadInfoSafely(post.id);
+  } else {
+    await refreshPartyPresentationSafely(post.id);
+  }
   await editEphemeral(
     interaction,
     recipients.length
@@ -665,6 +681,19 @@ async function refreshPartyPresentationSafely(postId) {
     return true;
   } catch (error) {
     logPresentationError(store.getPartyPost(postId), "refresh", error);
+    return false;
+  }
+}
+
+async function refreshThreadInfoSafely(postId) {
+  const snapshot = store.getPartySnapshot(postId);
+  if (!snapshot?.post.threadId) return true;
+
+  try {
+    await synchronizeThreadInfo(snapshot, null);
+    return true;
+  } catch (error) {
+    logPresentationError(snapshot.post, "thread_info_refresh", error);
     return false;
   }
 }
@@ -1061,7 +1090,12 @@ async function deleteExpiredPosts() {
     if (settings.autoDeleteEnabled) {
       deleted = await safeDeleteMessage(post);
     }
-    if (!deleted) await refreshPartyPresentationSafely(post.id);
+    if (deleted) {
+      store.markPostStatus(post.id, "deleted");
+      await refreshThreadInfoSafely(post.id);
+    } else {
+      await refreshPartyPresentationSafely(post.id);
+    }
     if (settings.dmNotificationsEnabled) {
       await safeDm(
         post.authorId,
@@ -1171,7 +1205,10 @@ function getOwnedCreateDraft(interaction, draftId) {
 }
 
 function buildPartyPostContent(post) {
-  if (post.mentionRoleId) return `<@&${post.mentionRoleId}>`;
+  if (post.mentionRoleId) {
+    const topic = String(post.topic ?? "").replace(/\s+/gu, " ").trim();
+    return topic ? `<@&${post.mentionRoleId}> ${topic}` : `<@&${post.mentionRoleId}>`;
+  }
   return post.postMessage || "";
 }
 
@@ -1276,7 +1313,12 @@ async function deferEphemeral(interaction) {
 }
 
 async function editEphemeral(interaction, content) {
-  await interaction.editReply(withAutoDeleteNotice(content));
+  try {
+    await interaction.editReply(withAutoDeleteNotice(content));
+  } catch (error) {
+    if (!isDiscordMissingResource(error)) throw error;
+    return;
+  }
   scheduleDelete(() => interaction.deleteReply());
 }
 
@@ -1285,9 +1327,48 @@ function withAutoDeleteNotice(content) {
 }
 
 function scheduleDelete(deleteFn, delayMs = EPHEMERAL_DELETE_MS) {
-  setTimeout(() => {
+  const timer = setTimeout(() => {
     deleteFn()?.catch(() => null);
   }, delayMs);
+  timer.unref?.();
+  return timer;
+}
+
+function requestShutdown(signal) {
+  const forceExitTimer = setTimeout(() => process.exit(0), 5_000);
+  void shutdown(signal).finally(() => {
+    clearTimeout(forceExitTimer);
+    process.exit(0);
+  });
+}
+
+async function shutdown(signal) {
+  if (shutdownPromise) return shutdownPromise;
+  shutdownPromise = (async () => {
+    if (expiryJobInterval) {
+      clearInterval(expiryJobInterval);
+      expiryJobInterval = null;
+    }
+    if (presentationReconcileInterval) {
+      clearInterval(presentationReconcileInterval);
+      presentationReconcileInterval = null;
+    }
+
+    try {
+      client.destroy();
+    } catch (error) {
+      console.error("discord_shutdown_failed", error);
+    }
+
+    try {
+      store.close();
+    } catch (error) {
+      console.error("database_shutdown_failed", error);
+    }
+
+    console.log(`Shutdown complete (${signal}).`);
+  })();
+  return shutdownPromise;
 }
 
 await client.login(config.token);
