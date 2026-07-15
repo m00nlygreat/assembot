@@ -11,8 +11,9 @@ export async function fetchOpenGraphImage(pageUrl) {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_HTML_BYTES) return null;
 
-  const html = await response.text().catch(() => null);
-  if (!html || Buffer.byteLength(html) > MAX_HTML_BYTES) return null;
+  const htmlBuffer = await readLimitedBody(response, MAX_HTML_BYTES);
+  if (!htmlBuffer) return null;
+  const html = htmlBuffer.toString("utf8");
 
   const metaTags = html.match(/<meta\b[^>]*>/gi) || [];
   for (const tag of metaTags) {
@@ -31,6 +32,28 @@ export async function fetchOpenGraphImage(pageUrl) {
   }
 
   return null;
+}
+
+async function readLimitedBody(response, maxBytes) {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } catch {
+    return null;
+  }
+  return size > 0 ? Buffer.concat(chunks) : null;
 }
 
 function readAttribute(tag, name) {

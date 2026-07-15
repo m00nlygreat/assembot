@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { Store } from "../src/database.js";
+
+function withStore(callback) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "assembot-test-"));
+  const store = new Store(path.join(directory, "test.sqlite"));
+  try {
+    callback(store);
+  } finally {
+    store.db.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function createPost(store) {
+  return store.createPartyPost({
+    guildId: "guild",
+    channelId: "channel",
+    authorId: "author",
+    topic: "주제",
+    capacity: 4,
+    eventTime: "오늘",
+    description: "설명",
+    expiresAt: Date.now() + 60_000,
+    expiryEnabled: true,
+  });
+}
+
+test("새 동기화 컬럼과 부분 고유 인덱스를 반복 마이그레이션한다", () => withStore((store) => {
+  store.migrate();
+  const columns = store.db.prepare("PRAGMA table_info(party_posts)").all().map((column) => column.name);
+  for (const name of [
+    "thread_info_message_id",
+    "thread_info_pinned",
+    "content_revision",
+    "image_revision",
+    "image_renderer_version",
+    "thread_info_revision",
+    "sync_failure_count",
+    "sync_retry_at",
+    "sync_last_error",
+  ]) assert.ok(columns.includes(name));
+  const indexes = store.db.prepare("PRAGMA index_list(party_posts)").all().map((index) => index.name);
+  assert.ok(indexes.includes("idx_party_posts_thread_info_message_id"));
+}));
+
+test("참가·취소·수정·연장을 같은 트랜잭션 revision에 반영한다", () => withStore((store) => {
+  const id = createPost(store);
+  assert.equal(store.getPartyPost(id).contentRevision, 1);
+  assert.equal(store.addParticipant(id, "author"), true);
+  assert.equal(store.addParticipant(id, "author"), false);
+  assert.equal(store.addParticipant(id, "guest"), true);
+  assert.equal(store.removeParticipant(id, "guest", ""), true);
+  store.updatePostExpiry(id, Date.now() + 120_000);
+  store.updatePartyPost(id, {
+    topic: "새 주제",
+    capacity: 5,
+    eventTime: "내일",
+    description: "새 설명",
+    gameUrl: null,
+    gameThumbnailUrl: null,
+  });
+  assert.equal(store.getPartyPost(id).contentRevision, 6);
+  assert.deepEqual(store.listParticipants(id).map((item) => item.userId), ["author"]);
+}));
+
+test("표현별 revision과 실패 백오프를 독립 기록한다", () => withStore((store) => {
+  const id = createPost(store);
+  store.addParticipant(id, "author");
+  const revision = store.getPartyPost(id).contentRevision;
+  store.recordSyncFailure(id, "image", Object.assign(new Error("network"), { code: "ETIMEDOUT" }));
+  let post = store.getPartyPost(id);
+  assert.equal(post.syncFailureCount, 1);
+  assert.ok(post.syncRetryAt > Date.now());
+  assert.match(post.syncLastError, /^image:ETIMEDOUT/);
+  store.markImageRevision(id, revision);
+  post = store.getPartyPost(id);
+  assert.equal(post.syncFailureCount, 1);
+  store.attachThreadInfoMessage(id, "info", true);
+  store.markThreadInfoRevision(id, revision, true);
+  post = store.getPartyPost(id);
+  assert.equal(post.imageRevision, revision);
+  assert.equal(post.threadInfoRevision, revision);
+  assert.equal(post.syncFailureCount, 0);
+}));
+
+test("삭제 실패는 종료 표현이 성공해도 백오프 재시도 대상으로 유지한다", () => withStore((store) => {
+  const id = createPost(store);
+  store.attachMessage(id, "message");
+  store.addParticipant(id, "author");
+  store.markPostStatus(id, "expired");
+  const revision = store.getPartyPost(id).contentRevision;
+  store.recordSyncFailure(id, "message_delete", Object.assign(new Error("forbidden"), { code: 50013 }));
+  store.markImageRevision(id, revision);
+  store.attachThread(id, "thread");
+  store.attachThreadInfoMessage(id, "info", true);
+  store.markThreadInfoRevision(id, revision, true);
+  const post = store.getPartyPost(id);
+  assert.equal(post.syncFailureCount, 1);
+  assert.match(post.syncLastError, /^message_delete:/);
+  assert.equal(store.listPostsNeedingSync(post.syncRetryAt + 1).some((item) => item.id === id), true);
+}));

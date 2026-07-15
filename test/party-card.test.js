@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  CARD_HEIGHT,
+  CARD_WIDTH,
+  createPartyDisplayModel,
+  escapeXml,
+  normalizeText,
+  planParticipantChips,
+  renderPartyCard,
+} from "../src/party-card.js";
+
+const NOW = Date.parse("2026-07-15T03:00:00Z");
+
+function makePost(overrides = {}) {
+  return {
+    id: 7,
+    topic: "심야 레이드 파티 모집",
+    description: "저장된 설명만 표시합니다.",
+    eventTime: "7월 18일 토요일 오후 10시부터 자정까지",
+    capacity: 6,
+    status: "active",
+    expiryEnabled: true,
+    expiresAt: NOW + 2 * 86_400_000,
+    ...overrides,
+  };
+}
+
+function makeParticipants(count = 18) {
+  return Array.from({ length: count }, (_, index) => ({
+    userId: String(index + 1),
+    displayName: index === 0
+      ? "✨ 참가자"
+      : index === 1
+      ? "아주 긴 이름 👨‍👩‍👧‍👦 e\u0301 <script>테스트</script>"
+      : `참가자 ${index + 1}`,
+  }));
+}
+
+test("닉네임을 grapheme 안전 텍스트로 정규화하고 XML 이스케이프한다", () => {
+  assert.equal(normalizeText("  달빛\n\t검사\u0000  "), "달빛 검사");
+  assert.equal(escapeXml("<&\"'>"), "&lt;&amp;&quot;&apos;&gt;");
+});
+
+test("참가자 칩을 두 줄에 배치하고 숨긴 전체 인원을 +n으로 계산한다", () => {
+  const participants = makeParticipants();
+  const plan = planParticipantChips(participants, participants.length, 622);
+  const shown = plan.rows.flat();
+  assert.ok(shown.length > 0 && shown.length < participants.length);
+  assert.equal(plan.omittedCount, participants.length - shown.length);
+  assert.equal(plan.overflow.label, `+${plan.omittedCount}`);
+  assert.ok(plan.rows.every((row) => row.every((chip) => chip.width <= 319)));
+  assert.ok(shown[1].fittedName.endsWith("…"));
+});
+
+test("대표 이미지·유지기한 조합을 PNG로 결정적으로 렌더링한다", async () => {
+  const coverImage = {
+    contentType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
+  };
+  for (const hasCover of [false, true]) {
+    for (const expiryEnabled of [false, true]) {
+      const post = makePost({ expiryEnabled, expiresAt: expiryEnabled ? NOW + 86_400_000 : 0 });
+      const participants = makeParticipants(8);
+      const model = createPartyDisplayModel(post, participants.length, NOW);
+      const input = { model, participants, coverImage: hasCover ? coverImage : null, now: NOW };
+      const first = await renderPartyCard(input);
+      const second = await renderPartyCard(input);
+      assert.equal(first.png.subarray(1, 4).toString(), "PNG");
+      assert.deepEqual(first.png, second.png);
+      assert.ok(first.svg.includes(`width="${CARD_WIDTH}" height="${CARD_HEIGHT}" viewBox="0 0 ${CARD_WIDTH} ${CARD_HEIGHT}"`));
+      const cardSurface = first.svg.match(/<rect id="card-surface"[^>]*\/>/)?.[0] || "";
+      assert.ok(cardSurface);
+      assert.equal(cardSurface.includes("stroke="), false);
+      assert.equal(cardSurface.includes("rx="), false);
+      assert.ok(cardSurface.includes('x="0" y="0" width="1200" height="840"'));
+      assert.equal(first.svg.includes('data-field="coverImage"'), hasCover);
+      assert.equal(first.svg.includes('data-field="expiry"'), false);
+      assert.equal(first.svg.includes('data-field="coverDivider" data-variant="opaque"'), hasCover);
+      assert.ok(first.svg.includes('data-field="topic"'));
+      const expectedStatus = expiryEnabled ? "모집 중 (1일)" : "모집 중";
+      assert.match(first.svg, new RegExp(`id="participants"[\\s\\S]*?id="status"[\\s\\S]*?${expectedStatus.replace(/[()]/g, "\\$&")}[\\s\\S]*?id="participant-count"`));
+      assert.equal(first.svg.includes('data-field="participantSummary"'), false);
+      assert.ok(first.svg.includes('data-field="participantCount"'));
+      assert.ok(first.svg.includes('data-field="eventTime" data-variant="containerless"'));
+      assert.ok(first.svg.includes('data-field="participants" data-variant="containerless"'));
+      assert.equal(first.svg.includes('>일시<'), false);
+      assert.equal(first.svg.includes('>게시 유지기한<'), false);
+      assert.equal(first.svg.includes('2026.'), false);
+      assert.equal(first.svg.includes('>1일 뒤<'), false);
+      const progressX = hasCover ? 422 : 904;
+      assert.ok(first.svg.includes(`data-field="participantCount" x="${progressX - 20}"`));
+      assert.ok(first.svg.includes(`data-field="participantProgress" x="${progressX}"`));
+      assert.ok(first.svg.includes('data-field="participantList" data-row-start="80" data-row-gap="8" data-padding="0"'));
+      assert.ok(first.svg.includes('viewBox="0 0 36 36"'));
+    }
+  }
+});
+
+test("종료 모델은 종료 문구를 표시한다", async () => {
+  const post = makePost({ status: "expired" });
+  const participants = makeParticipants(2);
+  const model = createPartyDisplayModel(post, participants.length, NOW);
+  const { svg } = await renderPartyCard({ model, participants, now: NOW });
+  assert.match(svg, /모집 종료/);
+  assert.match(svg, /filter="url\(#closed\)"/);
+});

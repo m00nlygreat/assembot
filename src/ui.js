@@ -2,46 +2,13 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  EmbedBuilder,
   ModalBuilder,
   StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
 } from "discord.js";
 
-export function buildPartyEmbed(post, participants) {
-  const participantText =
-    participants.length > 0
-      ? participants.map((participant) => `<@${participant.userId}>`).join("\n")
-      : "아직 참가자가 없습니다.";
-
-  const fields = [
-    { name: "일시", value: post.eventTime, inline: true },
-  ];
-  if (post.expiryEnabled) {
-    fields.push({ name: "종료", value: `<t:${Math.floor(post.expiresAt / 1000)}:R>`, inline: true });
-  }
-  fields.push({
-    name: `참가자 ${participants.length}/${post.capacity}`,
-    value: participantText.slice(0, 1024),
-  });
-
-  const embed = new EmbedBuilder()
-    .setTitle(post.topic)
-    .setColor(post.status === "active" ? 0x2f8f6f : 0x8b949e)
-    .addFields(fields);
-
-  if (post.gameUrl) embed.setURL(post.gameUrl);
-  if (post.gameThumbnailUrl) embed.setImage(post.gameThumbnailUrl);
-
-  if (post.description) {
-    embed.setFooter({ text: post.description.slice(0, 2048) });
-  }
-
-  return embed;
-}
-
-export function buildPartyButtons(post) {
+export function buildPartyButtons(post, now = Date.now()) {
   const gameInfoButton = post.gameUrl
     ? new ButtonBuilder()
         .setLabel("게임 정보")
@@ -52,6 +19,13 @@ export function buildPartyButtons(post) {
         .setLabel("게임 정보")
         .setStyle(ButtonStyle.Secondary)
         .setDisabled(true);
+
+  const closed = post.status !== "active" || (post.expiryEnabled && post.expiresAt <= now);
+  if (closed) {
+    return post.gameUrl
+      ? [new ActionRowBuilder().addComponents(gameInfoButton)]
+      : [];
+  }
 
   return [
     new ActionRowBuilder().addComponents(

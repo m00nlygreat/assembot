@@ -89,9 +89,23 @@ export class Store {
     this.addColumnIfMissing("party_posts", "game_url", "TEXT");
     this.addColumnIfMissing("party_posts", "game_thumbnail_url", "TEXT");
     this.addColumnIfMissing("party_posts", "mention_role_id", "TEXT");
+    this.addColumnIfMissing("party_posts", "thread_info_message_id", "TEXT");
+    this.addColumnIfMissing("party_posts", "thread_info_pinned", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumnIfMissing("party_posts", "content_revision", "INTEGER NOT NULL DEFAULT 1");
+    this.addColumnIfMissing("party_posts", "image_revision", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumnIfMissing("party_posts", "image_renderer_version", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumnIfMissing("party_posts", "thread_info_revision", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumnIfMissing("party_posts", "sync_failure_count", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumnIfMissing("party_posts", "sync_retry_at", "INTEGER");
+    this.addColumnIfMissing("party_posts", "sync_last_error", "TEXT");
     this.db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_party_posts_thread_id
         ON party_posts(thread_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_party_posts_thread_info_message_id
+        ON party_posts(thread_info_message_id)
+        WHERE thread_info_message_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_party_posts_sync
+        ON party_posts(status, sync_retry_at, content_revision, image_revision, thread_info_revision);
     `);
   }
 
@@ -230,6 +244,32 @@ export class Store {
       .run(threadId, this.now(), postId);
   }
 
+  attachThreadInfoMessage(postId, messageId, pinned = false) {
+    this.db
+      .prepare(`
+        UPDATE party_posts
+        SET thread_info_message_id = ?, thread_info_pinned = ?, updated_at = ?
+        WHERE id = ?
+      `)
+      .run(messageId, pinned ? 1 : 0, this.now(), postId);
+  }
+
+  resetThreadInfoMessage(postId) {
+    this.db
+      .prepare(`
+        UPDATE party_posts
+        SET thread_info_message_id = NULL, thread_info_pinned = 0, thread_info_revision = 0, updated_at = ?
+        WHERE id = ?
+      `)
+      .run(this.now(), postId);
+  }
+
+  markThreadInfoPinned(postId, pinned) {
+    this.db
+      .prepare("UPDATE party_posts SET thread_info_pinned = ?, updated_at = ? WHERE id = ?")
+      .run(pinned ? 1 : 0, this.now(), postId);
+  }
+
   getPartyPost(postId) {
     const post = this.db.prepare("SELECT * FROM party_posts WHERE id = ?").get(postId);
     return post ? normalizePost(post) : null;
@@ -244,7 +284,8 @@ export class Store {
     this.db
       .prepare(`
         UPDATE party_posts
-        SET topic = ?, capacity = ?, event_time = ?, description = ?, game_url = ?, game_thumbnail_url = ?, updated_at = ?
+        SET topic = ?, capacity = ?, event_time = ?, description = ?, game_url = ?, game_thumbnail_url = ?,
+            content_revision = content_revision + 1, updated_at = ?
         WHERE id = ?
       `)
       .run(
@@ -261,19 +302,31 @@ export class Store {
 
   updateGameThumbnail(postId, gameThumbnailUrl) {
     this.db
-      .prepare("UPDATE party_posts SET game_thumbnail_url = ?, updated_at = ? WHERE id = ?")
-      .run(gameThumbnailUrl || null, this.now(), postId);
+      .prepare(`
+        UPDATE party_posts
+        SET game_thumbnail_url = ?, content_revision = content_revision + 1, updated_at = ?
+        WHERE id = ? AND COALESCE(game_thumbnail_url, '') <> COALESCE(?, '')
+      `)
+      .run(gameThumbnailUrl || null, this.now(), postId, gameThumbnailUrl || null);
   }
 
   markPostStatus(postId, status) {
     this.db
-      .prepare("UPDATE party_posts SET status = ?, updated_at = ? WHERE id = ?")
-      .run(status, this.now(), postId);
+      .prepare(`
+        UPDATE party_posts
+        SET status = ?, content_revision = content_revision + CASE WHEN status <> ? THEN 1 ELSE 0 END, updated_at = ?
+        WHERE id = ?
+      `)
+      .run(status, status, this.now(), postId);
   }
 
   updatePostExpiry(postId, expiresAt) {
     this.db
-      .prepare("UPDATE party_posts SET expires_at = ?, expiry_reminded_at = NULL, updated_at = ? WHERE id = ?")
+      .prepare(`
+        UPDATE party_posts
+        SET expires_at = ?, expiry_reminded_at = NULL, content_revision = content_revision + 1, updated_at = ?
+        WHERE id = ?
+      `)
       .run(expiresAt, this.now(), postId);
   }
 
@@ -284,19 +337,35 @@ export class Store {
   }
 
   addParticipant(postId, userId) {
-    this.db
-      .prepare("INSERT OR IGNORE INTO participants (post_id, user_id, joined_at) VALUES (?, ?, ?)")
-      .run(postId, userId, this.now());
+    const now = this.now();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this.db
+        .prepare("INSERT OR IGNORE INTO participants (post_id, user_id, joined_at) VALUES (?, ?, ?)")
+        .run(postId, userId, now);
+      if (result.changes > 0) {
+        this.bumpContentRevision(postId, now);
+      }
+      this.db.exec("COMMIT");
+      return result.changes > 0;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   removeParticipant(postId, userId, reason) {
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.db
+      const result = this.db
         .prepare("DELETE FROM participants WHERE post_id = ? AND user_id = ?")
         .run(postId, userId);
-      this.addCancellation(postId, userId, "participant_leave", reason);
+      if (result.changes > 0) {
+        this.addCancellation(postId, userId, "participant_leave", reason);
+        this.bumpContentRevision(postId);
+      }
       this.db.exec("COMMIT");
+      return result.changes > 0;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
@@ -334,6 +403,110 @@ export class Store {
       .prepare("SELECT user_id, joined_at FROM participants WHERE post_id = ? ORDER BY joined_at ASC")
       .all(postId)
       .map((row) => ({ userId: row.user_id, joinedAt: row.joined_at }));
+  }
+
+  getPartySnapshot(postId) {
+    this.db.exec("BEGIN");
+    try {
+      const post = this.getPartyPost(postId);
+      const participants = post ? this.listParticipants(postId) : [];
+      this.db.exec("COMMIT");
+      return post ? { post, participants } : null;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  markImageRevision(postId, revision, rendererVersion = 1) {
+    this.db
+      .prepare(`
+        UPDATE party_posts
+        SET image_revision = MAX(image_revision, ?), image_renderer_version = ?, updated_at = ?
+        WHERE id = ? AND content_revision >= ?
+      `)
+      .run(revision, rendererVersion, this.now(), postId, revision);
+    this.clearSyncFailureIfComplete(postId);
+  }
+
+  markThreadInfoRevision(postId, revision, pinned = true) {
+    this.db
+      .prepare(`
+        UPDATE party_posts
+        SET thread_info_revision = MAX(thread_info_revision, ?), thread_info_pinned = ?, updated_at = ?
+        WHERE id = ? AND content_revision >= ?
+      `)
+      .run(revision, pinned ? 1 : 0, this.now(), postId, revision);
+    this.clearSyncFailureIfComplete(postId);
+  }
+
+  recordSyncFailure(postId, stage, error) {
+    const post = this.getPartyPost(postId);
+    if (!post) return;
+    const count = post.syncFailureCount + 1;
+    const delays = [60_000, 5 * 60_000, 30 * 60_000, 6 * 60 * 60_000];
+    const delay = delays[Math.min(count - 1, delays.length - 1)];
+    const jitter = Math.floor(delay * (Math.random() * 0.16 - 0.08));
+    const errorCode = `${stage}:${normalizeErrorCode(error)}`.slice(0, 240);
+    this.db
+      .prepare(`
+        UPDATE party_posts
+        SET sync_failure_count = ?, sync_retry_at = ?, sync_last_error = ?, updated_at = ?
+        WHERE id = ?
+      `)
+      .run(count, this.now() + delay + jitter, errorCode, this.now(), postId);
+  }
+
+  clearSyncFailureIfComplete(postId) {
+    this.db
+      .prepare(`
+        UPDATE party_posts
+        SET sync_failure_count = 0, sync_retry_at = NULL, sync_last_error = NULL
+        WHERE id = ?
+          AND image_revision >= content_revision
+          AND thread_info_revision >= content_revision
+          AND thread_info_pinned = 1
+          AND (sync_last_error IS NULL OR sync_last_error NOT LIKE 'message_delete:%')
+      `)
+      .run(postId);
+  }
+
+  clearSyncFailure(postId) {
+    this.db
+      .prepare(`
+        UPDATE party_posts
+        SET sync_failure_count = 0, sync_retry_at = NULL, sync_last_error = NULL
+        WHERE id = ?
+      `)
+      .run(postId);
+  }
+
+  listPostsNeedingSync(now = this.now(), limit = 50, rendererVersion = 1) {
+    return this.db
+      .prepare(`
+        SELECT * FROM party_posts
+        WHERE (status = 'active' OR sync_failure_count > 0)
+          AND (sync_retry_at IS NULL OR sync_retry_at <= ?)
+          AND (
+            image_revision < content_revision
+            OR image_renderer_version <> ?
+            OR thread_info_revision < content_revision
+            OR thread_info_message_id IS NULL
+            OR thread_info_pinned = 0
+            OR thread_id IS NULL
+            OR sync_last_error LIKE 'message_delete:%'
+          )
+        ORDER BY COALESCE(sync_retry_at, 0), updated_at
+        LIMIT ?
+      `)
+      .all(now, rendererVersion, limit)
+      .map(normalizePost);
+  }
+
+  bumpContentRevision(postId, now = this.now()) {
+    this.db
+      .prepare("UPDATE party_posts SET content_revision = content_revision + 1, updated_at = ? WHERE id = ?")
+      .run(now, postId);
   }
 
   listExpiredPosts(now = this.now()) {
@@ -395,5 +568,20 @@ function normalizePost(row) {
     expiryRemindedAt: row.expiry_reminded_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    threadInfoMessageId: row.thread_info_message_id,
+    threadInfoPinned: Boolean(row.thread_info_pinned),
+    contentRevision: row.content_revision,
+    imageRevision: row.image_revision,
+    imageRendererVersion: row.image_renderer_version,
+    threadInfoRevision: row.thread_info_revision,
+    syncFailureCount: row.sync_failure_count,
+    syncRetryAt: row.sync_retry_at,
+    syncLastError: row.sync_last_error,
   };
+}
+
+function normalizeErrorCode(error) {
+  if (!error) return "unknown";
+  const code = error.code || error.status || error.name || "error";
+  return String(code).replace(/[^A-Za-z0-9_.-]/g, "_");
 }
