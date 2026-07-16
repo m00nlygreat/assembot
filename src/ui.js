@@ -9,33 +9,29 @@ import {
 } from "discord.js";
 
 export function buildPartyButtons(post, now = Date.now()) {
-  const gameInfoButton = post.gameUrl
-    ? new ButtonBuilder()
+  const closed = post.status !== "active" || (post.expiryEnabled && post.expiresAt <= now);
+  const gameUrl = typeof post.gameUrl === "string" ? post.gameUrl.trim() : "";
+  const buttons = [];
+  if (gameUrl) {
+    buttons.push(
+      new ButtonBuilder()
         .setLabel("게임 정보")
         .setStyle(ButtonStyle.Link)
-        .setURL(post.gameUrl)
-    : new ButtonBuilder()
-        .setCustomId(`party:game_info:${post.id}`)
-        .setLabel("게임 정보")
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(true);
-
-  const closed = post.status !== "active" || (post.expiryEnabled && post.expiresAt <= now);
-  if (closed) {
-    return post.gameUrl
-      ? [new ActionRowBuilder().addComponents(gameInfoButton)]
-      : [];
+        .setURL(gameUrl),
+    );
   }
 
-  return [
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`party:join:${post.id}`)
-        .setLabel("참가/취소")
-        .setStyle(ButtonStyle.Primary),
-      gameInfoButton,
-    ),
-  ];
+  if (closed) {
+    return buttons.length ? [new ActionRowBuilder().addComponents(...buttons)] : [];
+  }
+
+  buttons.unshift(
+    new ButtonBuilder()
+      .setCustomId(`party:join:${post.id}`)
+      .setLabel("참가/취소")
+      .setStyle(ButtonStyle.Primary),
+  );
+  return [new ActionRowBuilder().addComponents(...buttons)];
 }
 
 export function buildThreadInfoButtons(post, now = Date.now()) {

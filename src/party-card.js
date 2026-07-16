@@ -5,18 +5,18 @@ import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
 import { Resvg } from "@resvg/resvg-js";
 
 export const CARD_WIDTH = 1200;
-export const CARD_RENDERER_VERSION = 23;
+export const CARD_RENDERER_VERSION = 24;
 export const MAX_PARTICIPANT_LOOKUPS = 28;
 
 const FONT_FAMILY = "Assembot";
 const SVG_FONT_FAMILY = process.platform === "win32" ? "Malgun Gothic" : "Noto Sans CJK KR";
 const DESCRIPTION_FONT_SIZE = 43;
 const DESCRIPTION_LINE_HEIGHT = 54;
-const TOPIC_EVENT_BASELINE_GAP = 87;
+const TOPIC_EVENT_BASELINE_GAP = 99;
 const EVENT_FONT_SIZE = 51;
 const EVENT_LINE_HEIGHT = 64;
-const EVENT_DESCRIPTION_GAP = 50;
-const EVENT_PARTICIPANT_GAP = 44;
+const EVENT_DESCRIPTION_GAP = 62;
+const EVENT_PARTICIPANT_GAP = 56;
 const EVENT_TEXT_X = 72;
 const EVENT_TEXT_RIGHT_PADDING = 81;
 const EVENT_TEXT_BASELINE = 50;
@@ -33,10 +33,11 @@ const TOPIC_COUNT_GAP = 24;
 const TOPIC_COUNT_BASELINE_OFFSET = 2;
 const TOPIC_TEXT_VISUAL_CENTER_FACTOR = 0.36;
 const TOPIC_ICON_VISUAL_CENTER_FACTOR = 0.34;
-const DESCRIPTION_PARTICIPANT_GAP = 44;
+const DESCRIPTION_PARTICIPANT_GAP = 56;
+const PARTICIPANT_AVATAR_INITIAL_FONT_SIZE = DESCRIPTION_FONT_SIZE * 0.75;
 const CHIP_FONT_SIZE = 48;
 const CHIP_HEIGHT = 82;
-const CHIP_ROW_GAP = 16;
+const CHIP_ROW_GAP = 20;
 const CHIP_GAP = 16;
 const CHIP_MIN_WIDTH = 156;
 const CHIP_MAX_WIDTH = 478;
@@ -48,7 +49,7 @@ const CHIP_OVERFLOW_PADDING = 56;
 const CHIP_OVERFLOW_MIN_WIDTH = 116;
 const PARTICIPANT_HEADER_HEIGHT = 0;
 const PARTICIPANT_ROW_START_Y = 0;
-const CARD_BOTTOM_PADDING = 68;
+const CARD_BOTTOM_PADDING = 80;
 const fontFiles = registerFonts();
 const measureCanvas = createCanvas(10, 10);
 const measureContext = measureCanvas.getContext("2d");
@@ -294,7 +295,7 @@ function renderParticipantRows(plan, participantById, postId, participantRowStar
     const textBaseline = rowY[rowIndex] + 59;
     const icon = avatar
       ? `<defs><clipPath id="avatar-${safeId}"><circle cx="${avatarCenterX}" cy="${avatarCenterY}" r="28"/></clipPath></defs><image x="${chip.x + CHIP_LEFT_PADDING}" y="${rowY[rowIndex] + 13}" width="${CHIP_AVATAR_SIZE}" height="${CHIP_AVATAR_SIZE}" href="data:${avatar.contentType};base64,${avatar.buffer.toString("base64")}" preserveAspectRatio="xMidYMid slice" clip-path="url(#avatar-${safeId})"/>`
-      : `<circle cx="${avatarCenterX}" cy="${avatarCenterY}" r="28" fill="${colorForUser(chip.userId)}"/>${renderAvatarInitial(firstGrapheme(chip.displayName), avatarCenterX, avatarCenterY, DESCRIPTION_FONT_SIZE)}`;
+      : `<circle cx="${avatarCenterX}" cy="${avatarCenterY}" r="28" fill="${colorForUser(chip.userId)}"/>${renderAvatarInitial(firstGrapheme(chip.displayName), avatarCenterX, avatarCenterY, PARTICIPANT_AVATAR_INITIAL_FONT_SIZE)}`;
     return `<g data-user-id="${escapeXml(chip.userId)}"><rect x="${chip.x}" y="${rowY[rowIndex]}" width="${chip.width}" height="${CHIP_HEIGHT}" rx="${CHIP_HEIGHT / 2}" fill="#1b2a40"/>${icon}${renderInlineText(chip.fittedName, chip.x + CHIP_LEFT_PADDING + CHIP_AVATAR_SIZE + CHIP_NAME_GAP, textBaseline, CHIP_FONT_SIZE, 800, "#ffffff", 1.1)}</g>`;
   }).join("")).join("");
   const overflow = plan.overflow

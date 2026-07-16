@@ -71,7 +71,6 @@ test("메인 글에는 참가·게임 정보 버튼을 두고 고정 댓글에�
   assert.equal(deletedThreadButtons[0].components[0].data.custom_id, "party:thread_delete:1");
 
   const withoutGameUrl = { id: 2, status: "active", expiryEnabled: false, gameUrl: null };
-  const disabledGameButton = buildPartyButtons(withoutGameUrl)[0].components[1];
-  assert.equal(disabledGameButton.data.label, "게임 정보");
-  assert.equal(disabledGameButton.data.disabled, true);
+  const buttonsWithoutGameUrl = buildPartyButtons(withoutGameUrl);
+  assert.deepEqual(buttonsWithoutGameUrl[0].components.map((button) => button.data.label), ["참가/취소"]);
 });

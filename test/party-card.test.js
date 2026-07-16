@@ -103,7 +103,7 @@ test("대표 이미지·유지기한 조합을 PNG로 결정적으로 렌더링�
       assert.equal(first.svg.includes('>게시 유지기한<'), false);
       assert.equal(first.svg.includes('2026.'), false);
       assert.equal(first.svg.includes('>1일 뒤<'), false);
-      assert.ok(first.svg.includes('data-field="participantList" data-row-start="0" data-row-gap="16" data-padding="0"'));
+      assert.ok(first.svg.includes('data-field="participantList" data-row-start="0" data-row-gap="20" data-padding="0"'));
       assert.ok(first.svg.includes('viewBox="0 0 36 36"'));
     }
   }
@@ -121,10 +121,10 @@ test("제목과 설명을 구분한 모집 정보 텍스트 크기로 렌더링�
   assert.match(svg, /id="event-time"[\s\S]*<text x="72" y="50"/);
   assert.match(svg, /id="topic-status" data-field="topicStatus" data-status="active" data-icon="🤘"/);
   assert.match(svg, /id="participant-count"[\s\S]*font-size="60"/);
-  assert.match(svg, /data-field="participantList"[^>]*data-row-start="0" data-row-gap="16"/);
+  assert.match(svg, /data-field="participantList"[^>]*data-row-start="0" data-row-gap="20"/);
   assert.match(svg, /data-user-id="1"[\s\S]*font-size="48"/);
-  assert.match(svg, /data-user-id="1"[\s\S]*width="43" height="43"/);
-  assert.match(svg, /data-user-id="2"[\s\S]*font-size="43"/);
+  assert.match(svg, /data-user-id="1"[\s\S]*width="32.25" height="32.25"/);
+  assert.match(svg, /data-user-id="2"[\s\S]*font-size="32.25"/);
 });
 
 test("내용과 참가자 줄 수에 맞춰 이미지 높이를 조정하고 설명을 최대 세 줄 표시한다", async () => {
