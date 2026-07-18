@@ -58,6 +58,12 @@ test("재게시 생성 모달에 기존 모집 정보를 미리 채운다", () =
   });
 });
 
+test("초기값이 null이어도 생성 모달을 만든다", () => {
+  const modal = buildCreateModal("draft", null).toJSON();
+  assert.equal(modal.custom_id, "party:create_modal:draft");
+  assert.equal(modal.components.length, 5);
+});
+
 test("고정 모집 정보에는 상태와 관계없이 재게시 버튼을 표시한다", () => {
   for (const status of ["active", "canceled", "deleted"]) {
     const rows = buildThreadInfoButtons({ id: 7, status, expiryEnabled: false, expiresAt: 0 });

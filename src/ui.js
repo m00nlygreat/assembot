@@ -180,6 +180,7 @@ export function buildLeaveModal(postId) {
 }
 
 export function buildCreateModal(draftId, initialValues = {}) {
+  const values = initialValues || {};
   const modal = new ModalBuilder()
     .setCustomId(`party:create_modal:${draftId}`)
     .setTitle("파티 모집 만들기")
@@ -190,7 +191,7 @@ export function buildCreateModal(draftId, initialValues = {}) {
           .setLabel("주제")
           .setStyle(TextInputStyle.Short)
           .setRequired(true)
-          .setMaxLength(100), initialValues.topic),
+          .setMaxLength(100), values.topic),
       ),
       new ActionRowBuilder().addComponents(
         withInitialValue(new TextInputBuilder()
@@ -198,7 +199,7 @@ export function buildCreateModal(draftId, initialValues = {}) {
           .setLabel("인원 (작성자 포함, 숫자만)")
           .setStyle(TextInputStyle.Short)
           .setRequired(true)
-          .setMaxLength(3), initialValues.capacity),
+          .setMaxLength(3), values.capacity),
       ),
       new ActionRowBuilder().addComponents(
         withInitialValue(new TextInputBuilder()
@@ -206,7 +207,7 @@ export function buildCreateModal(draftId, initialValues = {}) {
           .setLabel("일시")
           .setStyle(TextInputStyle.Short)
           .setRequired(true)
-          .setMaxLength(100), initialValues.eventTime),
+          .setMaxLength(100), values.eventTime),
       ),
       new ActionRowBuilder().addComponents(
         withInitialValue(new TextInputBuilder()
@@ -214,7 +215,7 @@ export function buildCreateModal(draftId, initialValues = {}) {
           .setLabel("설명")
           .setStyle(TextInputStyle.Paragraph)
           .setRequired(true)
-          .setMaxLength(1000), initialValues.description),
+          .setMaxLength(1000), values.description),
       ),
       new ActionRowBuilder().addComponents(
         withInitialValue(new TextInputBuilder()
@@ -222,7 +223,7 @@ export function buildCreateModal(draftId, initialValues = {}) {
           .setLabel("게임 소개 URL (선택사항)")
           .setStyle(TextInputStyle.Short)
           .setRequired(false)
-          .setMaxLength(500), initialValues.gameUrl),
+          .setMaxLength(500), values.gameUrl),
       ),
     );
 
