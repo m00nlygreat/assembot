@@ -98,6 +98,41 @@ test("유지기한과 자동 삭제 설정을 서로 독립적으로 저장한�
   assert.equal(store.getSettings("guild").autoDeleteEnabled, false);
 }));
 
+test("주기 확인 대상은 유지기한 사용 서버의 활성 모집으로 제한한다", () => withStore((store) => {
+  const enabledPostId = createPost(store);
+  store.getSettings("disabled-guild");
+  store.setSetting("disabled-guild", "expiry", false);
+  const disabledPostId = store.createPartyPost({
+    guildId: "disabled-guild",
+    channelId: "channel",
+    authorId: "author",
+    topic: "무기한 모집",
+    capacity: 4,
+    eventTime: "오늘",
+    description: "설명",
+    expiresAt: 0,
+    expiryEnabled: false,
+  });
+
+  assert.deepEqual(
+    store.listActivePostsInExpiryEnabledGuilds().map((post) => post.id),
+    [enabledPostId],
+  );
+
+  store.markPostStatus(enabledPostId, "deleted");
+  assert.equal(store.listActivePostsInExpiryEnabledGuilds().length, 0);
+  assert.equal(store.getPartyPost(disabledPostId).status, "active");
+}));
+
+test("Discord 메시지 삭제 이벤트용 보정은 활성 모집만 삭제 상태로 바꾼다", () => withStore((store) => {
+  const activePostId = createPost(store);
+  store.attachMessage(activePostId, "active-message");
+  assert.equal(store.markActivePostDeletedByMessage("active-message"), true);
+  assert.equal(store.getPartyPost(activePostId).status, "deleted");
+  assert.equal(store.markActivePostDeletedByMessage("active-message"), false);
+  assert.equal(store.markActivePostDeletedByMessage("unknown-message"), false);
+}));
+
 test("참가·취소·수정·연장을 같은 트랜잭션 revision에 반영한다", () => withStore((store) => {
   const id = createPost(store);
   assert.equal(store.getPartyPost(id).contentRevision, 1);

@@ -4,6 +4,7 @@ import {
   GatewayIntentBits,
   MessageType,
   MessageFlags,
+  Partials,
   PermissionFlagsBits,
 } from "discord.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -37,7 +38,8 @@ requireRuntimeConfig(config);
 
 const store = new Store(config.databasePath);
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds],
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
+  partials: [Partials.Channel, Partials.Message],
 });
 const createDrafts = new Map();
 const presentationQueues = new Map();
@@ -88,6 +90,16 @@ client.on(Events.InteractionCreate, async (interaction) => {
   } catch (error) {
     console.error(error);
     await safeInteractionReply(interaction, "처리 중 문제가 발생했습니다.");
+  }
+});
+
+client.on(Events.MessageDelete, (message) => {
+  store.markActivePostDeletedByMessage(message.id);
+});
+
+client.on(Events.MessageBulkDelete, (messages) => {
+  for (const message of messages.values()) {
+    store.markActivePostDeletedByMessage(message.id);
   }
 });
 
@@ -1080,7 +1092,7 @@ async function processExpiryJobs() {
 }
 
 async function closeMissingPosts() {
-  const activePosts = store.listActivePosts();
+  const activePosts = store.listActivePostsInExpiryEnabledGuilds();
   await Promise.allSettled(activePosts.map(async (post) => {
     try {
       const channel = await client.channels.fetch(post.channelId);

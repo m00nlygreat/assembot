@@ -303,6 +303,17 @@ export class Store {
     return post ? normalizePost(post) : null;
   }
 
+  markActivePostDeletedByMessage(messageId) {
+    const result = this.db
+      .prepare(`
+        UPDATE party_posts
+        SET status = 'deleted', content_revision = content_revision + 1, updated_at = ?
+        WHERE message_id = ? AND status = 'active'
+      `)
+      .run(this.now(), messageId);
+    return result.changes > 0;
+  }
+
   updatePartyPost(postId, fields) {
     this.db
       .prepare(`
@@ -542,6 +553,20 @@ export class Store {
   listActivePosts() {
     return this.db
       .prepare("SELECT * FROM party_posts WHERE status = 'active'")
+      .all()
+      .map(normalizePost);
+  }
+
+  listActivePostsInExpiryEnabledGuilds() {
+    return this.db
+      .prepare(`
+        SELECT party_posts.*
+        FROM party_posts
+        LEFT JOIN guild_settings
+          ON guild_settings.guild_id = party_posts.guild_id
+        WHERE party_posts.status = 'active'
+          AND COALESCE(guild_settings.expiry_enabled, 1) = 1
+      `)
       .all()
       .map(normalizePost);
   }
