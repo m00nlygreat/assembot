@@ -40,6 +40,10 @@ export function buildThreadInfoButtons(post, now = Date.now()) {
     return [
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
+          .setCustomId(`party:repost:${post.id}`)
+          .setLabel("재게시")
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
           .setCustomId(`party:thread_delete:${post.id}`)
           .setLabel("스레드 삭제")
           .setStyle(ButtonStyle.Danger),
@@ -51,6 +55,10 @@ export function buildThreadInfoButtons(post, now = Date.now()) {
     return [
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
+          .setCustomId(`party:repost:${post.id}`)
+          .setLabel("재게시")
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
           .setCustomId(`party:delete:${post.id}`)
           .setLabel("모집 삭제")
           .setStyle(ButtonStyle.Danger),
@@ -60,6 +68,10 @@ export function buildThreadInfoButtons(post, now = Date.now()) {
 
   return [
     new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`party:repost:${post.id}`)
+        .setLabel("재게시")
+        .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
         .setCustomId(`party:edit:${post.id}`)
         .setLabel("수정")
@@ -167,52 +179,59 @@ export function buildLeaveModal(postId) {
     );
 }
 
-export function buildCreateModal(draftId) {
-  return new ModalBuilder()
+export function buildCreateModal(draftId, initialValues = {}) {
+  const modal = new ModalBuilder()
     .setCustomId(`party:create_modal:${draftId}`)
     .setTitle("파티 모집 만들기")
     .addComponents(
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
+        withInitialValue(new TextInputBuilder()
           .setCustomId("topic")
           .setLabel("주제")
           .setStyle(TextInputStyle.Short)
           .setRequired(true)
-          .setMaxLength(100),
+          .setMaxLength(100), initialValues.topic),
       ),
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
+        withInitialValue(new TextInputBuilder()
           .setCustomId("capacity")
           .setLabel("인원 (작성자 포함, 숫자만)")
           .setStyle(TextInputStyle.Short)
           .setRequired(true)
-          .setMaxLength(3),
+          .setMaxLength(3), initialValues.capacity),
       ),
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
+        withInitialValue(new TextInputBuilder()
           .setCustomId("event_time")
           .setLabel("일시")
           .setStyle(TextInputStyle.Short)
           .setRequired(true)
-          .setMaxLength(100),
+          .setMaxLength(100), initialValues.eventTime),
       ),
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
+        withInitialValue(new TextInputBuilder()
           .setCustomId("description")
           .setLabel("설명")
           .setStyle(TextInputStyle.Paragraph)
           .setRequired(true)
-          .setMaxLength(1000),
+          .setMaxLength(1000), initialValues.description),
       ),
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
+        withInitialValue(new TextInputBuilder()
           .setCustomId("game_url")
           .setLabel("게임 소개 URL (선택사항)")
           .setStyle(TextInputStyle.Short)
           .setRequired(false)
-          .setMaxLength(500),
+          .setMaxLength(500), initialValues.gameUrl),
       ),
     );
+
+  return modal;
+}
+
+function withInitialValue(input, value) {
+  if (value === null || value === undefined || String(value) === "") return input;
+  return input.setValue(String(value));
 }
 
 export function buildRecruitmentCancelModal(postId) {

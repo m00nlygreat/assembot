@@ -135,7 +135,7 @@ async function createPartyPost(interaction) {
 
 async function submitPostCreate(interaction, draftId) {
   const draft = getCreateDraft(draftId);
-  if (!draft || draft.userId !== interaction.user.id || draft.channelId !== interaction.channelId) {
+  if (!draft || draft.userId !== interaction.user.id || draft.sourceChannelId !== interaction.channelId) {
     await replyEphemeral(interaction, "파티 모집 생성 정보가 만료되었습니다. 다시 실행해 주세요.");
     return;
   }
@@ -200,7 +200,10 @@ async function publishPartyPost(interaction, draft, additionalInfo = {}) {
   try {
     const snapshot = store.getPartySnapshot(postId);
     const card = await buildPartyCard(snapshot);
-    message = await interaction.channel.send({
+    const targetChannel = draft.channelId === interaction.channelId
+      ? interaction.channel
+      : await client.channels.fetch(draft.channelId);
+    message = await targetChannel.send({
       content: buildPartyPostContent(post) || undefined,
       files: [{ attachment: card.png, name: cardFileName(post, snapshot.post.contentRevision) }],
       components: buildPartyButtons(post),
@@ -320,6 +323,37 @@ async function handleButton(interaction) {
 
   const postId = Number(postIdText);
   const post = store.getPartyPost(postId);
+
+  if (action === "repost") {
+    if (!post) {
+      await replyEphemeral(interaction, "모집글을 찾을 수 없습니다.");
+      return;
+    }
+    if (!canManagePost(interaction.member, post)) {
+      await replyEphemeral(interaction, "모집 작성자 또는 서버 관리자만 사용할 수 있습니다.");
+      return;
+    }
+    if (!canCreateInChannel(post.guildId, post.channelId) || !canMemberCreate(post.guildId, interaction.member)) {
+      await replyEphemeral(interaction, "원래 채널에 새 파티 모집을 만들 권한이 없습니다.");
+      return;
+    }
+    const draftId = createDraft(interaction, {
+      channelId: post.channelId,
+      initialValues: {
+        topic: post.topic,
+        capacity: post.capacity,
+        eventTime: post.eventTime,
+        description: post.description,
+        gameUrl: post.gameUrl,
+      },
+    });
+    const draft = getCreateDraft(draftId);
+    await replyEphemeral(interaction, buildCreateSetupPrompt(draft), {
+      components: buildCreateSetupComponents(draftId, getMentionRoleOptions(interaction), draft),
+      deleteAfterMs: null,
+    });
+    return;
+  }
 
   if (action === "thread_delete") {
     if (!post) {
@@ -461,7 +495,7 @@ async function handleSelectMenu(interaction) {
       return;
     }
     draft.retentionDays = retentionDays;
-    await interaction.showModal(buildCreateModal(draftId));
+    await interaction.showModal(buildCreateModal(draftId, draft.initialValues));
     return;
   } else {
     const selectedValue = interaction.values[0];
@@ -484,7 +518,7 @@ async function handleSelectMenu(interaction) {
     }
     draft.mentionRoleId = mentionRoleId;
     if (!draft.expiryEnabled) {
-      await interaction.showModal(buildCreateModal(draftId));
+      await interaction.showModal(buildCreateModal(draftId, draft.initialValues));
       return;
     }
   }
@@ -1172,7 +1206,7 @@ function buildExpiryReminderDmMessage(post) {
   return `[${post.topic}] 모집이 12시간 뒤 종료됩니다.`;
 }
 
-function createDraft(interaction) {
+function createDraft(interaction, options = {}) {
   cleanupCreateDrafts();
   const draftId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   const settings = store.getSettings(interaction.guildId);
@@ -1180,10 +1214,12 @@ function createDraft(interaction) {
     id: draftId,
     userId: interaction.user.id,
     guildId: interaction.guildId,
-    channelId: interaction.channelId,
+    channelId: options.channelId || interaction.channelId,
+    sourceChannelId: interaction.channelId,
     expiryEnabled: settings.expiryEnabled,
     retentionDays: null,
     mentionRoleId: null,
+    initialValues: options.initialValues || null,
     sourceInteraction: interaction,
     expiresAt: Date.now() + 10 * 60 * 1000,
   });
@@ -1198,7 +1234,7 @@ function buildCreateSetupPrompt(draft) {
 
 function getOwnedCreateDraft(interaction, draftId) {
   const draft = getCreateDraft(draftId);
-  if (!draft || draft.userId !== interaction.user.id || draft.channelId !== interaction.channelId) {
+  if (!draft || draft.userId !== interaction.user.id || draft.sourceChannelId !== interaction.channelId) {
     return null;
   }
   return draft;

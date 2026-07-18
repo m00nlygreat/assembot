@@ -42,7 +42,7 @@ test("메인 글에는 참가·게임 정보 버튼을 두고 고정 댓글에�
   const mainButtons = buildPartyButtons(activePost);
   const threadButtons = buildThreadInfoButtons(activePost);
   assert.deepEqual(mainButtons[0].components.map((button) => button.data.label), ["참가/취소", "게임 정보"]);
-  assert.deepEqual(threadButtons[0].components.map((button) => button.data.label), ["수정", "모집 취소"]);
+  assert.deepEqual(threadButtons[0].components.map((button) => button.data.label), ["재게시", "수정", "모집 취소"]);
 
   const closedPost = {
     id: 1,
@@ -58,17 +58,17 @@ test("메인 글에는 참가·게임 정보 버튼을 두고 고정 댓글에�
   const closedThreadButtons = buildThreadInfoButtons(closedPost);
   assert.deepEqual(
     closedThreadButtons[0].components.map((button) => button.data.label),
-    ["모집 삭제"],
+    ["재게시", "모집 삭제"],
   );
-  assert.equal(closedThreadButtons[0].components[0].data.custom_id, "party:delete:1");
+  assert.equal(closedThreadButtons[0].components[1].data.custom_id, "party:delete:1");
 
   const deletedPost = { ...closedPost, status: "deleted" };
   const deletedThreadButtons = buildThreadInfoButtons(deletedPost);
   assert.deepEqual(
     deletedThreadButtons[0].components.map((button) => button.data.label),
-    ["스레드 삭제"],
+    ["재게시", "스레드 삭제"],
   );
-  assert.equal(deletedThreadButtons[0].components[0].data.custom_id, "party:thread_delete:1");
+  assert.equal(deletedThreadButtons[0].components[1].data.custom_id, "party:thread_delete:1");
 
   const withoutGameUrl = { id: 2, status: "active", expiryEnabled: false, gameUrl: null };
   const buttonsWithoutGameUrl = buildPartyButtons(withoutGameUrl);

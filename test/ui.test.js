@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildCreateModal, buildCreateSetupComponents, buildEditModal } from "../src/ui.js";
+import { buildCreateModal, buildCreateSetupComponents, buildEditModal, buildThreadInfoButtons } from "../src/ui.js";
 
 function getGameUrlInput(modal) {
   return modal
@@ -34,4 +34,34 @@ test("유지기한 사용 설정에 따라 생성 단계의 유지기한 선택�
   assert.equal(enabled.length, 2);
   assert.equal(enabled[1].components[0].data.placeholder, "게시 유지기한 선택");
   assert.equal(disabled.length, 1);
+});
+
+test("재게시 생성 모달에 기존 모집 정보를 미리 채운다", () => {
+  const modal = buildCreateModal("draft", {
+    topic: "레이드",
+    capacity: 8,
+    eventTime: "토요일 20시",
+    description: "초행 환영",
+    gameUrl: "https://example.com/game",
+  }).toJSON();
+  const inputs = Object.fromEntries(modal.components.map((row) => {
+    const input = row.components[0];
+    return [input.custom_id, input.value];
+  }));
+
+  assert.deepEqual(inputs, {
+    topic: "레이드",
+    capacity: "8",
+    event_time: "토요일 20시",
+    description: "초행 환영",
+    game_url: "https://example.com/game",
+  });
+});
+
+test("고정 모집 정보에는 상태와 관계없이 재게시 버튼을 표시한다", () => {
+  for (const status of ["active", "canceled", "deleted"]) {
+    const rows = buildThreadInfoButtons({ id: 7, status, expiryEnabled: false, expiresAt: 0 });
+    const ids = rows.flatMap((row) => row.components.map((component) => component.data.custom_id));
+    assert.ok(ids.includes("party:repost:7"));
+  }
 });
