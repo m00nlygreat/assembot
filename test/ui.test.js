@@ -43,7 +43,7 @@ test("유지기한 사용 설정에 따라 생성 단계의 유지기한 선택�
   assert.equal(disabled.length, 1);
 });
 
-test("재게시 생성 모달에 기존 모집 정보를 미리 채운다", () => {
+test("그대로 올리기 생성 모달에 기존 모집 정보를 미리 채운다", () => {
   const modal = buildCreateModal("draft", {
     topic: "레이드",
     capacity: 8,
@@ -71,12 +71,12 @@ test("초기값이 null이어도 생성 모달을 만든다", () => {
   assert.equal(modal.components.length, 5);
 });
 
-test("고정 모집 정보에는 상태와 관계없이 재게시 버튼을 표시한다", () => {
+test("고정 모집 정보에는 상태와 관계없이 그대로 올리기 버튼을 표시한다", () => {
   for (const status of ["active", "canceled", "deleted"]) {
     const rows = buildThreadInfoButtons({ id: 7, status, expiryEnabled: false, expiresAt: 0 });
     const ids = rows.flatMap((row) => row.components.map((component) => component.data.custom_id));
     assert.ok(ids.includes("party:repost:7"));
-    assert.equal(rows.flatMap((row) => row.components).find((component) => component.data.custom_id === "party:repost:7").data.label, "다시 모집하기");
+    assert.equal(rows.flatMap((row) => row.components).find((component) => component.data.custom_id === "party:repost:7").data.label, "그대로 올리기");
   }
 });
 
