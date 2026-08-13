@@ -9,7 +9,7 @@
     "start:container": "npm run deploy:commands && npm start",
     "deploy:commands": "node src/deploy-commands.js",
     "deploy:commands:live": "node --env-file=.env.live src/deploy-commands.js --global-only",
-    "check": "node --check src/bot.js && node --check src/commands.js && node --check src/config.js && node --check src/database.js && node --check src/deploy-commands.js && node --check src/image-fetch.js && node --check src/open-graph.js && node --check src/party-card.js && node --check src/party-policy.js && node --check src/thread-info.js && node --check src/ui.js && node --check src/youtube.js && node --check test/database.test.js && node --check test/image-fetch.test.js && node --check test/party-card.test.js && node --check test/party-policy.test.js && node --check test/thread-info.test.js && node --check test/ui.test.js",
+    "check": "node --check src/bot.js && node --check src/commands.js && node --check src/config.js && node --check src/database.js && node --check src/deploy-commands.js && node --check src/image-fetch.js && node --check src/inactivity.js && node --check src/open-graph.js && node --check src/party-card.js && node --check src/party-policy.js && node --check src/thread-info.js && node --check src/ui.js && node --check src/youtube.js && node --check test/database.test.js && node --check test/image-fetch.test.js && node --check test/inactivity.test.js && node --check test/party-card.test.js && node --check test/party-policy.test.js && node --check test/thread-info.test.js && node --check test/ui.test.js",
     "test": "node --test"
   },
   "engines": {

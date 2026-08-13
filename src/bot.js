@@ -14,6 +14,11 @@ import { fetchOpenGraphImage } from "./open-graph.js";
 import { getYouTubeThumbnail } from "./youtube.js";
 import { createImageLoader } from "./image-fetch.js";
 import {
+  getDelayUntilNextUtcHour,
+  INACTIVE_POST_SWEEP_UTC_HOUR,
+  isInactiveThreadMessage,
+} from "./inactivity.js";
+import {
   CARD_RENDERER_VERSION,
   createPartyDisplayModel,
   renderPartyCard,
@@ -47,12 +52,14 @@ const loadAvatarImage = createImageLoader({ maxEntries: 256, ttlMs: 60 * 60 * 10
 const EPHEMERAL_DELETE_MS = 10_000;
 const EXPIRED_POST_CHECK_MS = 30 * 60 * 1000;
 const PRESENTATION_RECONCILE_MS = 60 * 1000;
+const INACTIVE_POST_SWEEP_BATCH_SIZE = 4;
 const EXPIRY_WARNING_WINDOW_MS = 12 * 60 * 60 * 1000;
 const PARTICIPANT_CANCEL_REASON_GRACE_MS = 5 * 60 * 1000;
 const RECRUITMENT_CLOSE_DM_DELETE_MS = 5 * 60 * 1000;
 const AUTO_DELETE_NOTICE = "(10초 뒤 삭제)";
 let expiryJobInterval = null;
 let presentationReconcileInterval = null;
+let inactivePostSweepTimer = null;
 let shutdownPromise = null;
 
 client.once(Events.ClientReady, (readyClient) => {
@@ -65,6 +72,7 @@ client.once(Events.ClientReady, (readyClient) => {
   }, PRESENTATION_RECONCILE_MS);
   void processExpiryJobs().catch((error) => console.error("expiry_jobs_failed", error));
   void reconcilePartyPresentations().catch((error) => console.error("presentation_reconcile_failed", error));
+  scheduleInactivePostSweep();
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
@@ -986,6 +994,79 @@ async function reconcilePartyPresentations() {
   }
 }
 
+function scheduleInactivePostSweep() {
+  if (shutdownPromise) return;
+  if (inactivePostSweepTimer) clearTimeout(inactivePostSweepTimer);
+
+  const delayMs = getDelayUntilNextUtcHour(new Date(), INACTIVE_POST_SWEEP_UTC_HOUR);
+  inactivePostSweepTimer = setTimeout(() => {
+    inactivePostSweepTimer = null;
+    void (async () => {
+      try {
+        await closeInactivePosts();
+      } catch (error) {
+        console.error("inactive_post_sweep_failed", error);
+      } finally {
+        scheduleInactivePostSweep();
+      }
+    })();
+  }, delayMs);
+  inactivePostSweepTimer.unref?.();
+}
+
+async function closeInactivePosts() {
+  const posts = store.listActivePostsWithoutExpiry();
+  for (let index = 0; index < posts.length; index += INACTIVE_POST_SWEEP_BATCH_SIZE) {
+    const batch = posts.slice(index, index + INACTIVE_POST_SWEEP_BATCH_SIZE);
+    await Promise.allSettled(batch.map((post) => closeInactivePostIfNeeded(post)));
+  }
+}
+
+async function closeInactivePostIfNeeded(post) {
+  if (!post.threadId) return;
+
+  try {
+    const thread = await client.channels.fetch(post.threadId);
+    if (!thread?.messages) {
+      throw Object.assign(new Error("thread_without_messages"), { code: "thread_without_messages" });
+    }
+
+    const lastMessage = await fetchLatestThreadMessage(thread);
+    if (!isInactiveThreadMessage(lastMessage)) {
+      store.clearSyncFailureIfComplete(post.id);
+      return;
+    }
+
+    const currentPost = store.getPartyPost(post.id);
+    if (!currentPost || currentPost.status !== "active" || currentPost.expiryEnabled) return;
+
+    const latestMessage = await fetchLatestThreadMessage(thread);
+    if (!isInactiveThreadMessage(latestMessage)) {
+      store.clearSyncFailureIfComplete(post.id);
+      return;
+    }
+    if (!store.markInactivePostExpired(post.id)) return;
+
+    await refreshPartyPresentationSafely(post.id);
+  } catch (error) {
+    store.recordSyncFailure(post.id, "inactive_probe", error);
+    logPresentationError(post, "inactive_probe", error);
+  }
+}
+
+async function fetchLatestThreadMessage(thread) {
+  if (thread.lastMessageId) {
+    try {
+      return await thread.messages.fetch(thread.lastMessageId);
+    } catch (error) {
+      if (!isDiscordMissingResource(error)) throw error;
+    }
+  }
+
+  const messages = await thread.messages.fetch({ limit: 1 });
+  return messages.first() || null;
+}
+
 function cardFileName(post, revision) {
   return `recruitment-${post.id}-r${revision}.png`;
 }
@@ -1441,6 +1522,10 @@ async function shutdown(signal) {
     if (presentationReconcileInterval) {
       clearInterval(presentationReconcileInterval);
       presentationReconcileInterval = null;
+    }
+    if (inactivePostSweepTimer) {
+      clearTimeout(inactivePostSweepTimer);
+      inactivePostSweepTimer = null;
     }
 
     try {

@@ -124,6 +124,39 @@ test("주기 확인 대상은 유지기한 사용 서버의 활성 모집으로 
   assert.equal(store.getPartyPost(disabledPostId).status, "active");
 }));
 
+test("비활동 자동 마감 대상은 유지기한 없는 활성 모집으로 제한한다", () => withStore((store) => {
+  const noExpiryPostId = store.createPartyPost({
+    guildId: "guild",
+    channelId: "channel",
+    authorId: "author",
+    topic: "무기한 모집",
+    capacity: 4,
+    eventTime: "오늘",
+    description: "설명",
+    expiresAt: 0,
+    expiryEnabled: false,
+  });
+  const expiryPostId = createPost(store);
+  const closedPostId = store.createPartyPost({
+    guildId: "guild",
+    channelId: "channel",
+    authorId: "author",
+    topic: "이미 종료된 모집",
+    capacity: 4,
+    eventTime: "오늘",
+    description: "설명",
+    expiresAt: 0,
+    expiryEnabled: false,
+  });
+  store.markPostStatus(closedPostId, "expired");
+
+  assert.deepEqual(store.listActivePostsWithoutExpiry().map((post) => post.id), [noExpiryPostId]);
+  assert.equal(store.markInactivePostExpired(noExpiryPostId), true);
+  assert.equal(store.markInactivePostExpired(noExpiryPostId), false);
+  assert.equal(store.markInactivePostExpired(expiryPostId), false);
+  assert.equal(store.getPartyPost(noExpiryPostId).status, "expired");
+}));
+
 test("Discord 메시지 삭제 이벤트용 보정은 활성 모집만 삭제 상태로 바꾼다", () => withStore((store) => {
   const activePostId = createPost(store);
   store.attachMessage(activePostId, "active-message");

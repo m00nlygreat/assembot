@@ -354,6 +354,17 @@ export class Store {
       .run(status, status, this.now(), postId);
   }
 
+  markInactivePostExpired(postId) {
+    const result = this.db
+      .prepare(`
+        UPDATE party_posts
+        SET status = 'expired', content_revision = content_revision + 1, updated_at = ?
+        WHERE id = ? AND status = 'active' AND expiry_enabled = 0
+      `)
+      .run(this.now(), postId);
+    return result.changes > 0;
+  }
+
   updatePostExpiry(postId, expiresAt) {
     this.db
       .prepare(`
@@ -553,6 +564,13 @@ export class Store {
   listActivePosts() {
     return this.db
       .prepare("SELECT * FROM party_posts WHERE status = 'active'")
+      .all()
+      .map(normalizePost);
+  }
+
+  listActivePostsWithoutExpiry() {
+    return this.db
+      .prepare("SELECT * FROM party_posts WHERE status = 'active' AND expiry_enabled = 0")
       .all()
       .map(normalizePost);
   }
