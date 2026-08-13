@@ -41,7 +41,7 @@ export function buildThreadInfoButtons(post, now = Date.now()) {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId(`party:repost:${post.id}`)
-          .setLabel("그대로 올리기")
+          .setLabel("그대로 다시 모집")
           .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
           .setCustomId(`party:thread_delete:${post.id}`)
@@ -56,7 +56,7 @@ export function buildThreadInfoButtons(post, now = Date.now()) {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId(`party:repost:${post.id}`)
-          .setLabel("그대로 올리기")
+          .setLabel("그대로 다시 모집")
           .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
           .setCustomId(`party:delete:${post.id}`)
@@ -70,7 +70,7 @@ export function buildThreadInfoButtons(post, now = Date.now()) {
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`party:repost:${post.id}`)
-        .setLabel("그대로 올리기")
+        .setLabel("그대로 다시 모집")
         .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
         .setCustomId(`party:edit:${post.id}`)
