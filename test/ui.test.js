@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildCreateModal, buildCreateSetupComponents, buildEditModal, buildThreadInfoButtons } from "../src/ui.js";
+import {
+  buildCreateModal,
+  buildCreateSetupComponents,
+  buildEditModal,
+  buildRecruitmentCloseDmComponents,
+  buildRecruitmentCloseReasonModal,
+  buildThreadInfoButtons,
+} from "../src/ui.js";
 
 function getGameUrlInput(modal) {
   return modal
@@ -69,5 +76,18 @@ test("고정 모집 정보에는 상태와 관계없이 재게시 버튼을 표�
     const rows = buildThreadInfoButtons({ id: 7, status, expiryEnabled: false, expiresAt: 0 });
     const ids = rows.flatMap((row) => row.components.map((component) => component.data.custom_id));
     assert.ok(ids.includes("party:repost:7"));
+    assert.equal(rows.flatMap((row) => row.components).find((component) => component.data.custom_id === "party:repost:7").data.label, "다시 모집하기");
   }
+});
+
+test("마감 사유 전달 DM에는 단일 버튼과 사유 입력 모달을 사용한다", () => {
+  const components = buildRecruitmentCloseDmComponents(7).flatMap((row) => row.components);
+  assert.deepEqual(components.map((component) => component.data.label), ["사유 전달하기"]);
+  assert.equal(components[0].data.custom_id, "party:close_reason:7");
+
+  const modal = buildRecruitmentCloseReasonModal(7).toJSON();
+  assert.equal(modal.custom_id, "party:close_reason_modal:7");
+  assert.equal(modal.title, "마감 사유 전달");
+  assert.equal(modal.components[0].components[0].custom_id, "reason");
+  assert.equal(modal.components[0].components[0].label, "마감 사유");
 });

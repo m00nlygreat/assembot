@@ -5,8 +5,7 @@ import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
 import { Resvg } from "@resvg/resvg-js";
 
 export const CARD_WIDTH = 1200;
-export const CARD_RENDERER_VERSION = 24;
-export const MAX_PARTICIPANT_LOOKUPS = 28;
+export const CARD_RENDERER_VERSION = 25;
 
 const FONT_FAMILY = "Assembot";
 const SVG_FONT_FAMILY = process.platform === "win32" ? "Malgun Gothic" : "Noto Sans CJK KR";
@@ -45,11 +44,10 @@ const CHIP_AVATAR_SIZE = 56;
 const CHIP_LEFT_PADDING = 20;
 const CHIP_NAME_GAP = 19;
 const CHIP_RIGHT_PADDING = 29;
-const CHIP_OVERFLOW_PADDING = 56;
-const CHIP_OVERFLOW_MIN_WIDTH = 116;
-const PARTICIPANT_HEADER_HEIGHT = 0;
-const PARTICIPANT_ROW_START_Y = 0;
+const PARTICIPANT_SECTION_TOP_PADDING = 32;
 const CARD_BOTTOM_PADDING = 80;
+const CARD_SIDE_PADDING = 48;
+const PARTICIPANT_SURFACE_COLOR = "#080d16";
 const fontFiles = registerFonts();
 const measureCanvas = createCanvas(10, 10);
 const measureContext = measureCanvas.getContext("2d");
@@ -74,7 +72,7 @@ export function createPartyDisplayModel(post, totalParticipantCount, now = Date.
 
 export function planParticipantChips(participants, totalCount, infoWidth) {
   const availableWidth = infoWidth;
-  const candidates = participants.slice(0, MAX_PARTICIPANT_LOOKUPS).map((participant) => {
+  const candidates = participants.map((participant) => {
     const displayName = normalizeText(participant.displayName || participant.userId || "참가자");
     const availableNameWidth = CHIP_MAX_WIDTH
       - CHIP_LEFT_PADDING - CHIP_AVATAR_SIZE - CHIP_NAME_GAP - CHIP_RIGHT_PADDING;
@@ -94,98 +92,39 @@ export function planParticipantChips(participants, totalCount, infoWidth) {
     };
   });
 
-  let shown = fitRows(candidates, availableWidth, null);
-  if (shown.length < totalCount) {
-    while (true) {
-      const omitted = totalCount - shown.length;
-      const overflowWidth = Math.max(
-        CHIP_OVERFLOW_MIN_WIDTH,
-        measureText(`+${omitted}`, CHIP_FONT_SIZE, 750) + CHIP_OVERFLOW_PADDING,
-      );
-      const withReservedOverflow = fitRows(candidates, availableWidth, overflowWidth);
-      if (withReservedOverflow.length === shown.length) break;
-      shown = withReservedOverflow;
-    }
-  }
-
-  const omittedCount = Math.max(0, totalCount - shown.length);
-  const rows = [[], []];
-  let row = 0;
-  let x = 0;
-  for (const participant of shown) {
-    if (x > 0 && x + participant.width > availableWidth) {
-      row += 1;
-      x = 0;
-    }
-    if (row > 1) break;
-    rows[row].push({ ...participant, x });
-    x += participant.width + CHIP_GAP;
-  }
-
-  let overflow = null;
-  if (omittedCount > 0) {
-    const label = `+${omittedCount}`;
-    const width = Math.max(
-      CHIP_OVERFLOW_MIN_WIDTH,
-      measureText(label, CHIP_FONT_SIZE, 750) + CHIP_OVERFLOW_PADDING,
-    );
-    const lastRow = rows[1];
-    const last = lastRow.at(-1);
-    overflow = {
-      label,
-      width,
-      x: last ? last.x + last.width + CHIP_GAP : 0,
-    };
-  }
-
-  return { rows, omittedCount, overflow };
-}
-
-function fitRows(candidates, availableWidth, reservedOverflowWidth) {
-  const shown = [];
-  let row = 0;
+  const rows = [];
+  let currentRow = [];
   let x = 0;
   for (const participant of candidates) {
-    const reserve = row === 1 && reservedOverflowWidth
-      ? reservedOverflowWidth + (x > 0 ? CHIP_GAP : 0)
-      : 0;
-    if (x > 0 && x + participant.width + reserve > availableWidth) {
-      row += 1;
+    if (x > 0 && x + participant.width > availableWidth) {
+      rows.push(currentRow);
+      currentRow = [];
       x = 0;
     }
-    if (row > 1) break;
-    const rowReserve = row === 1 && reservedOverflowWidth ? reservedOverflowWidth + CHIP_GAP : 0;
-    if (participant.width + rowReserve > availableWidth) break;
-    shown.push(participant);
+    currentRow.push({ ...participant, x });
     x += participant.width + CHIP_GAP;
   }
-  if (!reservedOverflowWidth) return shown;
+  if (currentRow.length) rows.push(currentRow);
 
-  while (shown.length > 0) {
-    const layout = layoutWidths(shown, availableWidth);
-    const secondWidth = layout[1];
-    if (secondWidth + (secondWidth ? CHIP_GAP : 0) + reservedOverflowWidth <= availableWidth) break;
-    shown.pop();
-  }
-  return shown;
-}
-
-function layoutWidths(participants, availableWidth) {
-  const rows = [0, 0];
-  let row = 0;
-  for (const participant of participants) {
-    const next = rows[row] ? rows[row] + CHIP_GAP + participant.width : participant.width;
-    if (next > availableWidth && row === 0) row = 1;
-    rows[row] = rows[row] ? rows[row] + CHIP_GAP + participant.width : participant.width;
-  }
-  return rows;
+  return { rows, omittedCount: 0, overflow: null };
 }
 
 export async function renderPartyCard({ model, participants, coverImage = null, now = Date.now() }) {
   const infoX = coverImage ? 30 : 48;
   const infoWidth = coverImage ? 622 : 1104;
-  const plan = planParticipantChips(participants, model.participantCount, infoWidth);
-  const svg = buildPartyCardSvg({ model, participants, plan, coverImage, now, infoX, infoWidth });
+  const participantX = CARD_SIDE_PADDING;
+  const participantWidth = CARD_WIDTH - CARD_SIDE_PADDING * 2;
+  const plan = planParticipantChips(participants, model.participantCount, participantWidth);
+  const svg = buildPartyCardSvg({
+    model,
+    participants,
+    plan,
+    coverImage,
+    now,
+    infoX,
+    infoWidth,
+    participantX,
+  });
   const renderer = new Resvg(svg, {
     font: {
       fontFiles,
@@ -197,7 +136,16 @@ export async function renderPartyCard({ model, participants, coverImage = null, 
   return { svg, png: Buffer.from(renderer.render().asPng()), plan };
 }
 
-export function buildPartyCardSvg({ model, participants, plan, coverImage, now, infoX, infoWidth }) {
+export function buildPartyCardSvg({
+  model,
+  participants,
+  plan,
+  coverImage,
+  now,
+  infoX,
+  infoWidth,
+  participantX = CARD_SIDE_PADDING,
+}) {
   const byId = new Map(participants.map((participant) => [participant.userId, participant]));
   const descriptionLines = model.description
     ? wrapText(model.description, infoWidth - 64, DESCRIPTION_FONT_SIZE, 3, 750)
@@ -232,17 +180,14 @@ export function buildPartyCardSvg({ model, participants, plan, coverImage, now, 
   const participantCountY = topicVisualCenterY
     + TOPIC_COUNT_FONT_SIZE * TOPIC_TEXT_VISUAL_CENTER_FACTOR
     + TOPIC_COUNT_BASELINE_OFFSET;
-  const participantRowCount = plan.rows[1].length || plan.overflow
-    ? 2
-    : plan.rows[0].length
-      ? 1
-      : 0;
-  const participantSectionHeight = participantRowCount
-    ? PARTICIPANT_ROW_START_Y
-      + participantRowCount * CHIP_HEIGHT
-      + (participantRowCount - 1) * CHIP_ROW_GAP
-    : PARTICIPANT_HEADER_HEIGHT;
-  const cardHeight = participantsY + participantSectionHeight + CARD_BOTTOM_PADDING;
+  const participantRowCount = plan.rows.length;
+  const participantContentHeight = participantRowCount
+    ? participantRowCount * CHIP_HEIGHT + (participantRowCount - 1) * CHIP_ROW_GAP
+    : 0;
+  const participantSectionHeight = PARTICIPANT_SECTION_TOP_PADDING
+    + participantContentHeight
+    + CARD_BOTTOM_PADDING;
+  const cardHeight = participantsY + participantSectionHeight;
   const closedFilter = model.closed ? ' filter="url(#closed)"' : "";
   const topicStatusIcon = model.closed ? "✔" : "🤘";
   const topicStatusColor = model.closed ? "#cbd5e1" : "#34d399";
@@ -253,13 +198,14 @@ export function buildPartyCardSvg({ model, participants, plan, coverImage, now, 
   <defs>
     <linearGradient id="card-bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1200" y2="${cardHeight}"><stop offset="0" stop-color="#111827"/><stop offset="1" stop-color="#090d14"/></linearGradient>
     <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
-    <clipPath id="cover-clip"><rect x="682" y="0" width="518" height="${cardHeight}"/></clipPath>
+    <clipPath id="cover-clip"><rect x="682" y="0" width="518" height="${participantsY}"/></clipPath>
     <filter id="closed"><feColorMatrix type="saturate" values="0.18"/></filter>
     <style>.text{font-family:"${SVG_FONT_FAMILY}","Noto Sans KR","Malgun Gothic","Assembot Emoji","Noto Color Emoji",sans-serif}.muted{fill:#a8b6ca}</style>
   </defs>
   <g${closedFilter}>
     <rect id="card-surface" data-field="cardSurface" x="0" y="0" width="1200" height="${cardHeight}" fill="url(#card-bg)"/>
-    ${coverImage ? renderCover(coverImage, cardHeight) : ""}
+    ${coverImage ? renderCover(coverImage, participantsY) : ""}
+    <rect id="participant-surface" data-field="participantSurface" x="0" y="${participantsY}" width="${CARD_WIDTH}" height="${participantSectionHeight}" fill="${PARTICIPANT_SURFACE_COLOR}"/>
     <g id="recruitment-info" data-field="recruitmentInfo" transform="translate(${infoX} 0)">
       <g id="topic" data-field="topic">
         <g id="topic-status" data-field="topicStatus" data-status="${model.closed ? "closed" : "active"}" data-icon="${escapeXml(topicStatusIcon)}" aria-label="${topicStatusLabel}">${renderInlineText(topicStatusIcon, 0, topicStatusY, TOPIC_STATUS_ICON_FONT_SIZE, 900, topicStatusColor)}</g>
@@ -271,9 +217,9 @@ export function buildPartyCardSvg({ model, participants, plan, coverImage, now, 
         ${renderTextLines(eventLines, EVENT_TEXT_X, EVENT_TEXT_BASELINE, EVENT_LINE_HEIGHT, EVENT_FONT_SIZE, 800, "#ffffff", 1.2)}
       </g>
       ${descriptionLines.length ? `<g id="description" data-field="description">${renderTextLines(descriptionLines, 0, descriptionY, DESCRIPTION_LINE_HEIGHT, DESCRIPTION_FONT_SIZE, 750, "#e2e8f0", 1.2)}</g>` : ""}
-      <g id="participants" data-field="participants" data-variant="containerless" transform="translate(0 ${participantsY})">
-        ${renderParticipantRows(plan, byId, model.id, PARTICIPANT_ROW_START_Y)}
-      </g>
+    </g>
+    <g id="participants" data-field="participants" data-variant="containerless" transform="translate(${participantX} ${participantsY})">
+      ${renderParticipantRows(plan, byId, model.id, PARTICIPANT_SECTION_TOP_PADDING)}
     </g>
   </g>
 </svg>`;
@@ -285,23 +231,20 @@ function renderCover(image, cardHeight) {
 }
 
 function renderParticipantRows(plan, participantById, postId, participantRowStartY) {
-  const rowY = [participantRowStartY, participantRowStartY + CHIP_HEIGHT + CHIP_ROW_GAP];
+  const rowY = (rowIndex) => participantRowStartY + rowIndex * (CHIP_HEIGHT + CHIP_ROW_GAP);
   const rows = plan.rows.map((row, rowIndex) => row.map((chip) => {
     const participant = participantById.get(chip.userId) || chip;
     const safeId = safeSvgId(`${postId}-${chip.userId}`);
     const avatar = participant.avatarImage;
     const avatarCenterX = chip.x + CHIP_LEFT_PADDING + CHIP_AVATAR_SIZE / 2;
-    const avatarCenterY = rowY[rowIndex] + CHIP_HEIGHT / 2;
-    const textBaseline = rowY[rowIndex] + 59;
+    const avatarCenterY = rowY(rowIndex) + CHIP_HEIGHT / 2;
+    const textBaseline = rowY(rowIndex) + 59;
     const icon = avatar
-      ? `<defs><clipPath id="avatar-${safeId}"><circle cx="${avatarCenterX}" cy="${avatarCenterY}" r="28"/></clipPath></defs><image x="${chip.x + CHIP_LEFT_PADDING}" y="${rowY[rowIndex] + 13}" width="${CHIP_AVATAR_SIZE}" height="${CHIP_AVATAR_SIZE}" href="data:${avatar.contentType};base64,${avatar.buffer.toString("base64")}" preserveAspectRatio="xMidYMid slice" clip-path="url(#avatar-${safeId})"/>`
+      ? `<defs><clipPath id="avatar-${safeId}"><circle cx="${avatarCenterX}" cy="${avatarCenterY}" r="28"/></clipPath></defs><image x="${chip.x + CHIP_LEFT_PADDING}" y="${rowY(rowIndex) + 13}" width="${CHIP_AVATAR_SIZE}" height="${CHIP_AVATAR_SIZE}" href="data:${avatar.contentType};base64,${avatar.buffer.toString("base64")}" preserveAspectRatio="xMidYMid slice" clip-path="url(#avatar-${safeId})"/>`
       : `<circle cx="${avatarCenterX}" cy="${avatarCenterY}" r="28" fill="${colorForUser(chip.userId)}"/>${renderAvatarInitial(firstGrapheme(chip.displayName), avatarCenterX, avatarCenterY, PARTICIPANT_AVATAR_INITIAL_FONT_SIZE)}`;
-    return `<g data-user-id="${escapeXml(chip.userId)}"><rect x="${chip.x}" y="${rowY[rowIndex]}" width="${chip.width}" height="${CHIP_HEIGHT}" rx="${CHIP_HEIGHT / 2}" fill="#1b2a40"/>${icon}${renderInlineText(chip.fittedName, chip.x + CHIP_LEFT_PADDING + CHIP_AVATAR_SIZE + CHIP_NAME_GAP, textBaseline, CHIP_FONT_SIZE, 800, "#ffffff", 1.1)}</g>`;
+    return `<g data-user-id="${escapeXml(chip.userId)}"><rect x="${chip.x}" y="${rowY(rowIndex)}" width="${chip.width}" height="${CHIP_HEIGHT}" rx="${CHIP_HEIGHT / 2}" fill="#1b2a40"/>${icon}${renderInlineText(chip.fittedName, chip.x + CHIP_LEFT_PADDING + CHIP_AVATAR_SIZE + CHIP_NAME_GAP, textBaseline, CHIP_FONT_SIZE, 800, "#ffffff", 1.1)}</g>`;
   }).join("")).join("");
-  const overflow = plan.overflow
-    ? `<g id="participant-overflow" data-field="participantOverflow"><rect x="${plan.overflow.x}" y="${rowY[1]}" width="${plan.overflow.width}" height="${CHIP_HEIGHT}" rx="${CHIP_HEIGHT / 2}" fill="#2b3a50"/><text x="${plan.overflow.x + plan.overflow.width / 2}" y="${rowY[1] + 59}" class="text" fill="#ffffff" font-size="${CHIP_FONT_SIZE}" font-weight="850" text-anchor="middle">${plan.overflow.label}</text></g>`
-    : "";
-  return `<g id="participant-chip-list" data-field="participantList" data-row-start="${rowY[0]}" data-row-gap="${CHIP_ROW_GAP}" data-padding="0">${rows}${overflow}</g>`;
+  return `<g id="participant-chip-list" data-field="participantList" data-row-start="${participantRowStartY}" data-row-gap="${CHIP_ROW_GAP}" data-padding="0" data-row-count="${plan.rows.length}">${rows}</g>`;
 }
 
 function renderTextLines(lines, x, y, lineHeight, fontSize, weight, fill, strokeWidth = 0) {

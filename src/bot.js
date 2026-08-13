@@ -16,12 +16,10 @@ import { createImageLoader } from "./image-fetch.js";
 import {
   CARD_RENDERER_VERSION,
   createPartyDisplayModel,
-  MAX_PARTICIPANT_LOOKUPS,
-  planParticipantChips,
   renderPartyCard,
 } from "./party-card.js";
 import { buildThreadInfo } from "./thread-info.js";
-import { requiresRecruitmentCancelReason } from "./party-policy.js";
+import { getRecruitmentCloseRecipients } from "./party-policy.js";
 import {
   buildCreateSetupComponents,
   buildCreateModal,
@@ -29,7 +27,8 @@ import {
   buildExpiryReminderButtons,
   buildLeaveModal,
   buildPartyButtons,
-  buildRecruitmentCancelModal,
+  buildRecruitmentCloseDmComponents,
+  buildRecruitmentCloseReasonModal,
   buildThreadInfoButtons,
 } from "./ui.js";
 
@@ -50,6 +49,7 @@ const EXPIRED_POST_CHECK_MS = 30 * 60 * 1000;
 const PRESENTATION_RECONCILE_MS = 60 * 1000;
 const EXPIRY_WARNING_WINDOW_MS = 12 * 60 * 60 * 1000;
 const PARTICIPANT_CANCEL_REASON_GRACE_MS = 5 * 60 * 1000;
+const RECRUITMENT_CLOSE_DM_DELETE_MS = 5 * 60 * 1000;
 const AUTO_DELETE_NOTICE = "(10초 뒤 삭제)";
 let expiryJobInterval = null;
 let presentationReconcileInterval = null;
@@ -336,17 +336,26 @@ async function handleButton(interaction) {
   const postId = Number(postIdText);
   const post = store.getPartyPost(postId);
 
-  if (action === "repost") {
+  if (action === "close_reason") {
     if (!post) {
       await replyEphemeral(interaction, "모집글을 찾을 수 없습니다.");
       return;
     }
-    if (!canManagePost(interaction.member, post)) {
-      await replyEphemeral(interaction, "모집 작성자 또는 서버 관리자만 사용할 수 있습니다.");
+    if (interaction.user.id !== post.authorId) {
+      await replyEphemeral(interaction, "모집 작성자만 마감 사유를 전달할 수 있습니다.");
       return;
     }
-    if (!canCreateInChannel(post.guildId, post.channelId) || !canMemberCreate(post.guildId, interaction.member)) {
-      await replyEphemeral(interaction, "원래 채널에 새 파티 모집을 만들 권한이 없습니다.");
+    if (!["canceled", "deleted"].includes(post.status)) {
+      await replyEphemeral(interaction, "아직 마감되지 않은 모집입니다.");
+      return;
+    }
+    await interaction.showModal(buildRecruitmentCloseReasonModal(post.id));
+    return;
+  }
+
+  if (action === "repost") {
+    if (!post) {
+      await replyEphemeral(interaction, "모집글을 찾을 수 없습니다.");
       return;
     }
     const draftId = createDraft(interaction, {
@@ -437,13 +446,9 @@ async function handleButton(interaction) {
     return;
   }
 
-  if (action === "cancel") {
+  if (action === "close" || action === "cancel") {
     const participants = store.listParticipants(post.id);
-    if (requiresRecruitmentCancelReason(participants, post.authorId)) {
-      await interaction.showModal(buildRecruitmentCancelModal(post.id));
-      return;
-    }
-    await cancelRecruitment(interaction, post, "", participants);
+    await closeRecruitment(interaction, post, participants);
     return;
   }
 
@@ -586,6 +591,11 @@ async function handleModal(interaction) {
   }
 
   const post = store.getPartyPost(Number(postIdText));
+  if (action === "close_reason_modal") {
+    await submitRecruitmentCloseReason(interaction, post);
+    return;
+  }
+
   if (!post || isPostClosed(post)) {
     if (post) await refreshPartyPresentationSafely(post.id);
     await replyEphemeral(interaction, "이미 종료된 모집입니다.");
@@ -607,9 +617,6 @@ async function handleModal(interaction) {
     return;
   }
 
-  if (action === "cancel_modal") {
-    await submitRecruitmentCancel(interaction, post);
-  }
 }
 
 async function submitParticipantLeave(interaction, post) {
@@ -665,34 +672,13 @@ async function submitPostEdit(interaction, post) {
   });
 }
 
-async function submitRecruitmentCancel(interaction, post) {
-  const reason = interaction.fields.getTextInputValue("reason").trim();
-  await cancelRecruitment(interaction, post, reason);
-}
-
-async function cancelRecruitment(interaction, post, reason, participants = store.listParticipants(post.id)) {
-  const recipients = participants.filter((participant) => participant.userId !== post.authorId);
+async function closeRecruitment(interaction, post, participants = store.listParticipants(post.id)) {
+  const recipients = getRecruitmentCloseRecipients(participants, post.authorId);
 
   await deferEphemeral(interaction);
-  store.addCancellation(post.id, interaction.user.id, "recruitment_cancel", reason);
-  await sendPartyThreadMessage(
-    post,
-    reason
-      ? `${interaction.user}님이 모집을 취소했습니다.\n사유: ${reason}`
-      : `${interaction.user}님이 모집을 취소했습니다.`,
-  );
+  store.addCancellation(post.id, interaction.user.id, "recruitment_close", "");
+  await sendPartyThreadMessage(post, `${interaction.user}님이 모집을 마감했습니다.`);
   store.markPostStatus(post.id, "canceled");
-
-  if (store.getSettings(post.guildId).dmNotificationsEnabled) {
-    await Promise.all(
-      recipients.map((participant) =>
-        safeDm(
-          participant.userId,
-          buildRecruitmentCancelDmMessage(post, reason),
-        ),
-      ),
-    );
-  }
 
   const settings = store.getSettings(post.guildId);
   const deleted = settings.autoDeleteEnabled
@@ -704,11 +690,67 @@ async function cancelRecruitment(interaction, post, reason, participants = store
   } else {
     await refreshPartyPresentationSafely(post.id);
   }
+
+  const promptSent = recipients.length > 0 && settings.dmNotificationsEnabled
+    ? await sendRecruitmentClosePrompt(post)
+    : false;
   await editEphemeral(
     interaction,
-    recipients.length
-      ? "모집을 취소하고 참가 예정자에게 알림을 보냈습니다."
-      : "모집을 취소했습니다.",
+    promptSent
+      ? "모집을 마감했습니다. 마감 사유 전달 여부를 DM으로 확인해 주세요."
+      : "모집을 마감했습니다.",
+  );
+}
+
+async function submitRecruitmentCloseReason(interaction, post) {
+  if (!post) {
+    await replyEphemeral(interaction, "모집글을 찾을 수 없습니다.");
+    return;
+  }
+  if (interaction.user.id !== post.authorId) {
+    await replyEphemeral(interaction, "모집 작성자만 마감 사유를 전달할 수 있습니다.");
+    return;
+  }
+  if (!["canceled", "deleted"].includes(post.status)) {
+    await replyEphemeral(interaction, "아직 마감되지 않은 모집입니다.");
+    return;
+  }
+
+  const reason = interaction.fields.getTextInputValue("reason").trim();
+  if (!reason) {
+    await replyEphemeral(interaction, "마감 사유를 입력해 주세요.");
+    return;
+  }
+
+  const recipients = getRecruitmentCloseRecipients(store.listParticipants(post.id), post.authorId);
+  if (!recipients.length) {
+    await replyEphemeral(interaction, "전달할 참가자가 없습니다.");
+    return;
+  }
+
+  const settings = store.getSettings(post.guildId);
+  if (!settings.dmNotificationsEnabled) {
+    await replyEphemeral(interaction, "DM 알림이 꺼져 있어 마감 사유를 전달하지 않았습니다.");
+    return;
+  }
+
+  await deferEphemeral(interaction);
+  store.addCancellation(post.id, interaction.user.id, "recruitment_close_reason", reason);
+  const delivered = await Promise.all(
+    recipients.map((participant) =>
+      safeDm(
+        participant.userId,
+        buildRecruitmentCloseReasonDmMessage(post, reason),
+        { deleteAfterMs: RECRUITMENT_CLOSE_DM_DELETE_MS },
+      ),
+    ),
+  );
+  const deliveredCount = delivered.filter(Boolean).length;
+  await editEphemeral(
+    interaction,
+    deliveredCount
+      ? `마감 사유를 참가자 ${deliveredCount}명에게 전달했습니다.`
+      : "참가자에게 DM을 전달하지 못했습니다.",
   );
 }
 
@@ -810,12 +852,9 @@ async function buildPartyCard(snapshot) {
   const coverImage = snapshot.post.gameThumbnailUrl
     ? await loadCoverImage(snapshot.post.gameThumbnailUrl, { maxBytes: 8 * 1024 * 1024 }).catch(() => null)
     : null;
-  const infoWidth = coverImage ? 622 : 1104;
-  const candidates = await resolveParticipantCandidates(snapshot.post, snapshot.participants, infoWidth);
-  const initialPlan = planParticipantChips(candidates, snapshot.participants.length, infoWidth);
-  const visibleIds = new Set(initialPlan.rows.flat().map((participant) => participant.userId));
+  const candidates = await resolveParticipantCandidates(snapshot.post, snapshot.participants);
   await Promise.all(candidates.map(async (participant) => {
-    if (!visibleIds.has(participant.userId) || !participant.avatarUrl) return;
+    if (!participant.avatarUrl) return;
     participant.avatarImage = await loadAvatarImage(participant.avatarUrl, {
       maxBytes: 2 * 1024 * 1024,
       timeoutMs: 4_000,
@@ -825,42 +864,27 @@ async function buildPartyCard(snapshot) {
   return renderPartyCard({ model, participants: candidates, coverImage });
 }
 
-async function resolveParticipantCandidates(post, participants, infoWidth) {
+async function resolveParticipantCandidates(post, participants) {
   const guild = await client.guilds.fetch(post.guildId).catch(() => null);
-  const candidates = [];
-  for (const participant of participants.slice(0, MAX_PARTICIPANT_LOOKUPS)) {
-    const minimumChipPlan = planParticipantChips(
-      [...candidates, { ...participant, displayName: "·" }],
-      participants.length,
-      infoWidth,
-    );
-    if (!minimumChipPlan.rows.flat().some((item) => item.userId === participant.userId)) break;
-
+  return Promise.all(participants.map(async (participant) => {
     const member = guild
       ? await guild.members.fetch(participant.userId).catch(() => null)
       : null;
     if (member) {
-      candidates.push({
+      return {
         ...participant,
         displayName: member.displayName,
         avatarUrl: member.displayAvatarURL({ extension: "png", size: 64, forceStatic: true }),
-      });
-    } else {
-      const user = await client.users.fetch(participant.userId).catch(() => null);
-      candidates.push({
-        ...participant,
-        displayName: user?.globalName || user?.username || `참가자 ${participant.userId.slice(-4)}`,
-        avatarUrl: user?.displayAvatarURL({ extension: "png", size: 64, forceStatic: true }) || null,
-      });
+      };
     }
 
-    const actualPlan = planParticipantChips(candidates, participants.length, infoWidth);
-    if (!actualPlan.rows.flat().some((item) => item.userId === participant.userId)) {
-      candidates.pop();
-      break;
-    }
-  }
-  return candidates;
+    const user = await client.users.fetch(participant.userId).catch(() => null);
+    return {
+      ...participant,
+      displayName: user?.globalName || user?.username || `참가자 ${participant.userId.slice(-4)}`,
+      avatarUrl: user?.displayAvatarURL({ extension: "png", size: 64, forceStatic: true }) || null,
+    };
+  }));
 }
 
 async function synchronizeThreadInfo(snapshot, message) {
@@ -1187,10 +1211,24 @@ async function notifyAuthor(post, content) {
   await safeDm(post.authorId, content);
 }
 
-async function safeDm(userId, content) {
+async function sendRecruitmentClosePrompt(post) {
+  return safeDm(
+    post.authorId,
+    {
+      content: buildRecruitmentClosePromptDmMessage(post),
+      components: buildRecruitmentCloseDmComponents(post.id),
+    },
+    { deleteAfterMs: RECRUITMENT_CLOSE_DM_DELETE_MS },
+  );
+}
+
+async function safeDm(userId, content, options = {}) {
   const user = await client.users.fetch(userId).catch(() => null);
   if (!user) return false;
   const message = await user.send(content).catch(() => null);
+  if (message && options.deleteAfterMs) {
+    scheduleDelete(() => message.delete(), options.deleteAfterMs);
+  }
   return Boolean(message);
 }
 
@@ -1203,9 +1241,12 @@ function buildParticipantLeaveDmMessage(post, userId, reason) {
   return reason ? `${message}\n사유: ${reason}` : message;
 }
 
-function buildRecruitmentCancelDmMessage(post, reason) {
-  const message = `[${post.topic}] 모집 취소`;
-  return reason ? `${message}\n사유: ${reason}` : message;
+function buildRecruitmentClosePromptDmMessage(post) {
+  return `[${post.topic}] 모집을 마감했습니다.\n마감 사유를 참가자에게 전달하려면 아래 버튼을 눌러 입력해 주세요. (5분 뒤 삭제)`;
+}
+
+function buildRecruitmentCloseReasonDmMessage(post, reason) {
+  return `[${post.topic}] 모집 마감\n사유: ${reason}`;
 }
 
 function buildExpiryDmMessage(post, deleted) {

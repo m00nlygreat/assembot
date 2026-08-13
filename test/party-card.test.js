@@ -45,13 +45,14 @@ test("닉네임을 grapheme 안전 텍스트로 정규화하고 XML 이스케이
   assert.equal(escapeXml("<&\"'>"), "&lt;&amp;&quot;&apos;&gt;");
 });
 
-test("참가자 칩을 두 줄에 배치하고 숨긴 전체 인원을 +n으로 계산한다", () => {
+test("참가자 칩을 모든 줄에 배치하고 인원을 생략하지 않는다", () => {
   const participants = makeParticipants();
   const plan = planParticipantChips(participants, participants.length, 622);
   const shown = plan.rows.flat();
-  assert.ok(shown.length > 0 && shown.length < participants.length);
-  assert.equal(plan.omittedCount, participants.length - shown.length);
-  assert.equal(plan.overflow.label, `+${plan.omittedCount}`);
+  assert.equal(shown.length, participants.length);
+  assert.equal(plan.omittedCount, 0);
+  assert.equal(plan.overflow, null);
+  assert.ok(plan.rows.length > 2);
   assert.ok(plan.rows.every((row) => row.every((chip) => chip.width <= 478)));
   assert.ok(shown[1].fittedName.endsWith("…"));
 });
@@ -84,9 +85,15 @@ test("대표 이미지·유지기한 조합을 PNG로 결정적으로 렌더링�
       assert.equal(first.svg.includes('data-field="coverImage"'), hasCover);
       assert.equal(first.svg.includes('data-field="expiry"'), false);
       assert.equal(first.svg.includes('data-field="coverDivider" data-variant="opaque"'), hasCover);
+      const participantSurface = first.svg.match(/<rect id="participant-surface"[^>]*>/)?.[0] || "";
+      const participantSectionY = Number(participantSurface.match(/ y="(\d+)"/)?.[1]);
+      assert.ok(participantSurface);
+      assert.equal(participantSurface.includes('width="1200"'), true);
+      assert.equal(participantSurface.includes('fill="#080d16"'), true);
+      assert.ok(participantSectionY > 0 && participantSectionY < cardHeight);
       if (hasCover) {
-        assert.ok(first.svg.includes(`<image x="682" y="0" width="518" height="${cardHeight}"`));
-        assert.ok(first.svg.includes(`d="M726 0H682V${cardHeight}H770Z"`));
+        assert.ok(first.svg.includes(`<image x="682" y="0" width="518" height="${participantSectionY}"`));
+        assert.ok(first.svg.includes(`d="M726 0H682V${participantSectionY}H770Z"`));
         assert.ok(first.svg.includes('data-field="recruitmentInfo" transform="translate(30 0)"'));
       }
       assert.ok(first.svg.includes('data-field="topic"'));
@@ -99,11 +106,13 @@ test("대표 이미지·유지기한 조합을 PNG로 결정적으로 렌더링�
       assert.equal(first.svg.includes('data-field="participantProgress"'), false);
       assert.ok(first.svg.includes('data-field="eventTime" data-variant="containerless"'));
       assert.ok(first.svg.includes('data-field="participants" data-variant="containerless"'));
+      assert.ok(first.svg.includes(`data-field="participants" data-variant="containerless" transform="translate(48 ${participantSectionY})"`));
       assert.equal(first.svg.includes('>일시<'), false);
       assert.equal(first.svg.includes('>게시 유지기한<'), false);
       assert.equal(first.svg.includes('2026.'), false);
       assert.equal(first.svg.includes('>1일 뒤<'), false);
-      assert.ok(first.svg.includes('data-field="participantList" data-row-start="0" data-row-gap="20" data-padding="0"'));
+      assert.ok(first.svg.includes('data-field="participantList" data-row-start="32" data-row-gap="20" data-padding="0"'));
+      assert.equal(first.svg.includes('data-field="participantOverflow"'), false);
       assert.ok(first.svg.includes('viewBox="0 0 36 36"'));
     }
   }
@@ -121,7 +130,7 @@ test("제목과 설명을 구분한 모집 정보 텍스트 크기로 렌더링�
   assert.match(svg, /id="event-time"[\s\S]*<text x="72" y="50"/);
   assert.match(svg, /id="topic-status" data-field="topicStatus" data-status="active" data-icon="🤘"/);
   assert.match(svg, /id="participant-count"[\s\S]*font-size="60"/);
-  assert.match(svg, /data-field="participantList"[^>]*data-row-start="0" data-row-gap="20"/);
+  assert.match(svg, /data-field="participantList"[^>]*data-row-start="32" data-row-gap="20"/);
   assert.match(svg, /data-user-id="1"[\s\S]*font-size="48"/);
   assert.match(svg, /data-user-id="1"[\s\S]*width="32.25" height="32.25"/);
   assert.match(svg, /data-user-id="2"[\s\S]*font-size="32.25"/);
@@ -157,6 +166,18 @@ test("내용과 참가자 줄 수에 맞춰 이미지 높이를 조정하고 설
   assert.ok(heights[0] < heights[1]);
   assert.ok(heights[1] < heights[2]);
   assert.ok(heights[2] < heights[3]);
+});
+
+test("참가자가 세 줄을 넘겨도 모두 카드에 표시한다", async () => {
+  const participants = makeParticipants(18);
+  const model = createPartyDisplayModel(makePost({ description: "짧은 설명" }), participants.length, NOW);
+  const { svg, plan } = await renderPartyCard({ model, participants, now: NOW });
+
+  assert.ok(plan.rows.length > 2);
+  assert.equal((svg.match(/data-user-id="/g) || []).length, participants.length);
+  assert.equal(svg.includes('data-field="participantOverflow"'), false);
+  assert.equal(svg.includes(">+"), false);
+  assert.match(svg, new RegExp(`data-row-count="${plan.rows.length}"`));
 });
 
 test("종료 모델은 종료 문구를 표시한다", async () => {

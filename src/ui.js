@@ -41,7 +41,7 @@ export function buildThreadInfoButtons(post, now = Date.now()) {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId(`party:repost:${post.id}`)
-          .setLabel("재게시")
+          .setLabel("다시 모집하기")
           .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
           .setCustomId(`party:thread_delete:${post.id}`)
@@ -56,7 +56,7 @@ export function buildThreadInfoButtons(post, now = Date.now()) {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId(`party:repost:${post.id}`)
-          .setLabel("재게시")
+          .setLabel("다시 모집하기")
           .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
           .setCustomId(`party:delete:${post.id}`)
@@ -70,15 +70,15 @@ export function buildThreadInfoButtons(post, now = Date.now()) {
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`party:repost:${post.id}`)
-        .setLabel("재게시")
+        .setLabel("다시 모집하기")
         .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
         .setCustomId(`party:edit:${post.id}`)
         .setLabel("수정")
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
-        .setCustomId(`party:cancel:${post.id}`)
-        .setLabel("모집 취소")
+        .setCustomId(`party:close:${post.id}`)
+        .setLabel("마감")
         .setStyle(ButtonStyle.Danger),
     ),
   ];
@@ -235,15 +235,26 @@ function withInitialValue(input, value) {
   return input.setValue(String(value));
 }
 
-export function buildRecruitmentCancelModal(postId) {
+export function buildRecruitmentCloseDmComponents(postId) {
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`party:close_reason:${postId}`)
+        .setLabel("사유 전달하기")
+        .setStyle(ButtonStyle.Primary),
+    ),
+  ];
+}
+
+export function buildRecruitmentCloseReasonModal(postId) {
   return new ModalBuilder()
-    .setCustomId(`party:cancel_modal:${postId}`)
-    .setTitle("모집 취소")
+    .setCustomId(`party:close_reason_modal:${postId}`)
+    .setTitle("마감 사유 전달")
     .addComponents(
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId("reason")
-          .setLabel("취소 사유")
+          .setLabel("마감 사유")
           .setStyle(TextInputStyle.Paragraph)
           .setRequired(true)
           .setMaxLength(500),
