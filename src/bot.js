@@ -25,6 +25,7 @@ import {
 } from "./party-card.js";
 import { buildThreadInfo } from "./thread-info.js";
 import { getRecruitmentCloseRecipients } from "./party-policy.js";
+import { getParticipantLabel } from "./participant-label.js";
 import {
   buildCreateSetupComponents,
   buildCreateModal,
@@ -581,7 +582,7 @@ async function toggleParticipant(interaction, post) {
 
   store.addParticipant(post.id, interaction.user.id);
   await refreshPartyPresentationSafely(post.id);
-  await sendPartyThreadMessage(post, `${interaction.user}님이 참가했습니다.`);
+  await sendPartyThreadMessage(post, `${getParticipantLabel(interaction)}님이 참가했습니다.`);
   await replyEphemeral(interaction, "참가 처리했습니다.");
   await notifyAuthor(
     post,
@@ -644,8 +645,8 @@ async function leaveParticipant(interaction, post, reason) {
   await sendPartyThreadMessage(
     post,
     reason
-      ? `${interaction.user}님이 참가를 취소했습니다.\n사유: ${reason}`
-      : `${interaction.user}님이 참가를 취소했습니다.`,
+      ? `${getParticipantLabel(interaction)}님이 참가를 취소했습니다.\n사유: ${reason}`
+      : `${getParticipantLabel(interaction)}님이 참가를 취소했습니다.`,
   );
   await notifyAuthor(
     post,
