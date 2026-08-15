@@ -36,6 +36,7 @@ import {
   SCHEDULE_TEXT_OPTION_NAME,
   validateScheduleCommand,
 } from "./schedule-command.js";
+import { buildPartyPostContent } from "./party-message.js";
 import {
   buildCreateSetupComponents,
   buildCreateModal,
@@ -1514,14 +1515,6 @@ function getOwnedCreateDraft(interaction, draftId) {
     return null;
   }
   return draft;
-}
-
-function buildPartyPostContent(post) {
-  if (post.mentionRoleId) {
-    const topic = String(post.topic ?? "").replace(/\s+/gu, " ").trim();
-    return topic ? `<@&${post.mentionRoleId}> ${topic}` : `<@&${post.mentionRoleId}>`;
-  }
-  return post.postMessage || "";
 }
 
 function getMentionRoleOptions(interaction) {

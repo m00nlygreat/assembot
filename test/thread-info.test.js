@@ -37,7 +37,7 @@ test("저장되지 않은 요소를 고정 댓글에 추측해 넣지 않는다"
   assert.doesNotMatch(content, /\*\*종료\*\*/);
 });
 
-test("확정 일정이 있으면 자유 텍스트 일시를 숨기고 상대 timestamp만 표시한다", () => {
+test("확정 일정이 있으면 자유 텍스트를 숨기고 시작 상대 시간과 소요시간을 표시한다", () => {
   const startAt = Date.parse("2026-08-22T20:00:00+09:00");
   const endAt = startAt + 60 * 60 * 1000;
   const content = buildThreadInfo({
@@ -54,9 +54,29 @@ test("확정 일정이 있으면 자유 텍스트 일시를 숨기고 상대 tim
   }, []);
 
   assert.doesNotMatch(content, /원래 입력한 자유 텍스트/);
-  assert.match(content, /\*\*일시\*\* <t:\d+:R> ~ <t:\d+:R>/);
+  assert.match(content, /\*\*일시\*\* <t:\d+:R>부터 1시간/);
+  assert.doesNotMatch(content, /~ <t:/);
   assert.match(content, /\*\*모집종료\*\* <t:\d+:F> \(<t:\d+:R>\)/);
   assert.doesNotMatch(content, /\*\*확정 시작\*\*|\*\*확정 종료\*\*/);
+});
+
+test("확정 종료가 분 단위로 있으면 소요시간을 시간과 분으로 표시한다", () => {
+  const startAt = Date.parse("2026-08-22T20:00:00+09:00");
+  const endAt = startAt + 90 * 60 * 1_000;
+  const content = buildThreadInfo({
+    topic: "주제",
+    eventTime: "원래 자유 일정",
+    confirmedStartAt: startAt,
+    confirmedEndAt: endAt,
+    description: null,
+    capacity: 2,
+    status: "active",
+    expiryEnabled: false,
+    expiresAt: 0,
+    gameUrl: null,
+  }, []);
+
+  assert.match(content, /\*\*일시\*\* <t:\d+:R>부터 1시간 30분/);
 });
 
 test("확정 종료가 없으면 고정글에 시작 일시만 표시한다", () => {

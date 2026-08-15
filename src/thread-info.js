@@ -1,10 +1,10 @@
+import { formatDiscordRelativeTimestamp } from "./schedule-command.js";
+
 const MAX_MESSAGE_LENGTH = 2_000;
 
 export function buildThreadInfo(post, participants) {
   const status = getStatus(post);
-  const scheduleLines = hasConfirmedStart(post)
-    ? [`**일시** <t:${Math.floor(post.confirmedStartAt / 1000)}:R>${formatConfirmedEnd(post)}`]
-    : [`**일시** ${sanitizeInline(post.eventTime)}`];
+  const scheduleLines = [`**일시** ${formatSchedule(post)}`];
   const fixedLines = [
     `## ${sanitizeMarkdown(post.topic)}`,
     ...scheduleLines,
@@ -52,10 +52,23 @@ function hasConfirmedStart(post) {
   return Number.isFinite(post.confirmedStartAt);
 }
 
-function formatConfirmedEnd(post) {
-  return Number.isFinite(post.confirmedEndAt) && post.confirmedEndAt > post.confirmedStartAt
-    ? ` ~ <t:${Math.floor(post.confirmedEndAt / 1000)}:R>`
-    : "";
+function formatSchedule(post) {
+  if (!hasConfirmedStart(post)) return sanitizeInline(post.eventTime);
+
+  const start = formatDiscordRelativeTimestamp(post.confirmedStartAt);
+  if (!Number.isFinite(post.confirmedEndAt) || post.confirmedEndAt <= post.confirmedStartAt) {
+    return start;
+  }
+  return `${start}부터 ${formatDuration(post.confirmedEndAt - post.confirmedStartAt)}`;
+}
+
+function formatDuration(durationMs) {
+  const totalMinutes = Math.max(1, Math.round(durationMs / (60 * 1_000)));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (!hours) return `${minutes}분`;
+  if (!minutes) return `${hours}시간`;
+  return `${hours}시간 ${minutes}분`;
 }
 
 function getStatus(post) {
