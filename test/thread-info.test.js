@@ -37,6 +37,48 @@ test("저장되지 않은 요소를 고정 댓글에 추측해 넣지 않는다"
   assert.doesNotMatch(content, /\*\*종료\*\*/);
 });
 
+test("확정 일정이 있으면 자유 텍스트 일시를 숨기고 상대 timestamp만 표시한다", () => {
+  const startAt = Date.parse("2026-08-22T20:00:00+09:00");
+  const endAt = startAt + 60 * 60 * 1000;
+  const content = buildThreadInfo({
+    topic: "주제",
+    eventTime: "원래 입력한 자유 텍스트",
+    confirmedStartAt: startAt,
+    confirmedEndAt: endAt,
+    description: null,
+    capacity: 2,
+    status: "active",
+    expiryEnabled: true,
+    expiresAt: Date.parse("2026-08-17T04:09:00+09:00"),
+    gameUrl: null,
+  }, []);
+
+  assert.doesNotMatch(content, /원래 입력한 자유 텍스트/);
+  assert.match(content, /\*\*일시\*\* <t:\d+:R> ~ <t:\d+:R>/);
+  assert.match(content, /\*\*모집종료\*\* <t:\d+:F> \(<t:\d+:R>\)/);
+  assert.doesNotMatch(content, /\*\*확정 시작\*\*|\*\*확정 종료\*\*/);
+});
+
+test("확정 종료가 없으면 고정글에 시작 일시만 표시한다", () => {
+  const startAt = Date.parse("2026-08-22T20:00:00+09:00");
+  const content = buildThreadInfo({
+    topic: "주제",
+    eventTime: "원래 자유 일정",
+    confirmedStartAt: startAt,
+    confirmedEndAt: null,
+    description: null,
+    capacity: 2,
+    status: "active",
+    expiryEnabled: false,
+    expiresAt: 0,
+    gameUrl: null,
+  }, []);
+
+  assert.match(content, /\*\*일시\*\* <t:\d+:R>/);
+  assert.doesNotMatch(content, /~ <t:/);
+  assert.doesNotMatch(content, /원래 자유 일정/);
+});
+
 test("메인 글에는 참가·게임 정보 버튼을 두고 고정 댓글에는 관리 버튼을 둔다", () => {
   const activePost = { id: 1, status: "active", expiryEnabled: false, gameUrl: "https://example.com/game" };
   const mainButtons = buildPartyButtons(activePost);

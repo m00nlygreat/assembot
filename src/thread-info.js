@@ -2,14 +2,17 @@ const MAX_MESSAGE_LENGTH = 2_000;
 
 export function buildThreadInfo(post, participants) {
   const status = getStatus(post);
+  const scheduleLines = hasConfirmedStart(post)
+    ? [`**일시** <t:${Math.floor(post.confirmedStartAt / 1000)}:R>${formatConfirmedEnd(post)}`]
+    : [`**일시** ${sanitizeInline(post.eventTime)}`];
   const fixedLines = [
     `## ${sanitizeMarkdown(post.topic)}`,
-    `**일시** ${sanitizeInline(post.eventTime)}`,
+    ...scheduleLines,
     `**참가 인원** ${participants.length} / ${post.capacity}`,
     `**상태** ${status}`,
   ];
   if (post.expiryEnabled) {
-    fixedLines.push(`**종료** <t:${Math.floor(post.expiresAt / 1000)}:F> (<t:${Math.floor(post.expiresAt / 1000)}:R>)`);
+    fixedLines.push(`**모집종료** <t:${Math.floor(post.expiresAt / 1000)}:F> (<t:${Math.floor(post.expiresAt / 1000)}:R>)`);
   }
   if (post.gameUrl) fixedLines.push(`**게임 정보** ${post.gameUrl}`);
 
@@ -43,6 +46,16 @@ export function buildThreadInfo(post, participants) {
   const participantText = kept.length ? kept.join(" ") : "없음";
   content = `${prefix}${participantText}${omitted > 0 ? ` 외 ${omitted}명` : ""}`;
   return content.slice(0, MAX_MESSAGE_LENGTH);
+}
+
+function hasConfirmedStart(post) {
+  return Number.isFinite(post.confirmedStartAt);
+}
+
+function formatConfirmedEnd(post) {
+  return Number.isFinite(post.confirmedEndAt) && post.confirmedEndAt > post.confirmedStartAt
+    ? ` ~ <t:${Math.floor(post.confirmedEndAt / 1000)}:R>`
+    : "";
 }
 
 function getStatus(post) {

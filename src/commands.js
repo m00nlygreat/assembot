@@ -10,6 +10,17 @@ export const commands = [
     .setDescription("현재 채널에 파티 모집글을 게시합니다."),
 
   new SlashCommandBuilder()
+    .setName("일정")
+    .setDescription("모집 스레드의 자연어 일정을 확정합니다.")
+    .addStringOption((option) =>
+      option
+        .setName("문장")
+        .setDescription("예: 이번 주 토요일 오후 8시부터 10시")
+        .setRequired(false)
+        .setMaxLength(500),
+    ),
+
+  new SlashCommandBuilder()
     .setName("모집설정")
     .setDescription("서버별 파티 모집 설정을 관리합니다.")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)

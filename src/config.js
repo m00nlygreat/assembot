@@ -8,6 +8,7 @@ export function loadConfig() {
   return {
     token,
     clientId,
+    geminiApiKey: process.env.GEMINI_API_KEY,
     databasePath: path.resolve(process.env.DATABASE_PATH || "./data/assembot.sqlite"),
   };
 }

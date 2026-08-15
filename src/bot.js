@@ -5,7 +5,6 @@ import {
   MessageType,
   MessageFlags,
   Partials,
-  PermissionFlagsBits,
 } from "discord.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { loadConfig, requireRuntimeConfig } from "./config.js";
@@ -26,6 +25,17 @@ import {
 import { buildThreadInfo } from "./thread-info.js";
 import { getRecruitmentCloseRecipients } from "./party-policy.js";
 import { getParticipantLabel } from "./participant-label.js";
+import { parseScheduleText, SCHEDULE_TIME_ZONE } from "./gemini-schedule.js";
+import { canManagePost, isGuildManager } from "./party-access.js";
+import {
+  buildGameStartNoticeMessages,
+  GAME_START_NOTICE_WINDOW_MS,
+} from "./game-start-notice.js";
+import {
+  formatScheduleConfirmation,
+  SCHEDULE_TEXT_OPTION_NAME,
+  validateScheduleCommand,
+} from "./schedule-command.js";
 import {
   buildCreateSetupComponents,
   buildCreateModal,
@@ -127,6 +137,11 @@ async function handleCommand(interaction) {
     return;
   }
 
+  if (interaction.commandName === "일정") {
+    await confirmSchedule(interaction);
+    return;
+  }
+
   if (interaction.commandName === "모집설정") {
     await updateGuildSettings(interaction);
   }
@@ -188,15 +203,46 @@ async function submitPostCreate(interaction, draftId) {
 
   draft.requiredInfo = { topic, capacity, eventTime, description };
   await deferEphemeral(interaction);
-  await publishPartyPost(interaction, draft, { gameUrl, mentionRoleId: draft.mentionRoleId });
+  const confirmedSchedule = await tryParseInitialSchedule(eventTime, interaction);
+  await publishPartyPost(interaction, draft, {
+    gameUrl,
+    mentionRoleId: draft.mentionRoleId,
+    confirmedStartAt: confirmedSchedule?.startAt ?? null,
+    confirmedEndAt: confirmedSchedule?.endAt ?? null,
+  });
   await draft.sourceInteraction.deleteReply().catch(() => null);
-  await editEphemeral(interaction, "파티 모집글을 게시했습니다.");
+  await editEphemeral(
+    interaction,
+    confirmedSchedule
+      ? "파티 모집글을 게시했습니다.\n확정 일정도 등록했습니다."
+      : "파티 모집글을 게시했습니다.\n입력한 자유 일정으로 등록했습니다.",
+  );
+}
+
+async function tryParseInitialSchedule(eventTime, interaction) {
+  if (!eventTime) return null;
+
+  try {
+    return await parseScheduleText(eventTime, {
+      apiKey: config.geminiApiKey,
+      requestedAt: new Date(interaction.createdTimestamp || Date.now()),
+      timeZone: SCHEDULE_TIME_ZONE,
+    });
+  } catch (error) {
+    console.error("initial_schedule_confirmation_failed", {
+      code: error?.code || error?.name || "unknown",
+      status: error?.status,
+    });
+    return null;
+  }
 }
 
 async function publishPartyPost(interaction, draft, additionalInfo = {}) {
   const { topic, capacity, eventTime, description } = draft.requiredInfo;
   const gameUrl = additionalInfo.gameUrl || "";
   const mentionRoleId = additionalInfo.mentionRoleId || null;
+  const confirmedStartAt = additionalInfo.confirmedStartAt ?? null;
+  const confirmedEndAt = additionalInfo.confirmedEndAt ?? null;
   const expiresAt = draft.expiryEnabled
     ? Date.now() + draft.retentionDays * 24 * 60 * 60 * 1000
     : 0;
@@ -208,6 +254,8 @@ async function publishPartyPost(interaction, draft, additionalInfo = {}) {
     topic,
     capacity,
     eventTime,
+    confirmedStartAt,
+    confirmedEndAt,
     description,
     gameUrl,
     mentionRoleId,
@@ -626,6 +674,43 @@ async function handleModal(interaction) {
     return;
   }
 
+}
+
+async function confirmSchedule(interaction) {
+  const text = interaction.options.getString(SCHEDULE_TEXT_OPTION_NAME)?.trim() || "";
+  const post = store.getPartyPostByThread(interaction.channelId);
+  const validationError = validateScheduleCommand({
+    text,
+    channelId: interaction.channelId,
+    post,
+    member: interaction.member,
+  });
+  if (validationError) {
+    await replyEphemeral(interaction, validationError);
+    return;
+  }
+
+  await deferEphemeral(interaction);
+  try {
+    const schedule = await parseScheduleText(text, {
+      apiKey: config.geminiApiKey,
+      requestedAt: new Date(interaction.createdTimestamp || Date.now()),
+      timeZone: SCHEDULE_TIME_ZONE,
+    });
+    store.setConfirmedSchedule(post.id, schedule.startAt, schedule.endAt);
+    await refreshPartyPresentationSafely(post.id);
+    await editEphemeral(
+      interaction,
+      formatScheduleConfirmation(schedule.startAt, schedule.endAt),
+    );
+  } catch (error) {
+    console.error("schedule_confirmation_failed", {
+      postId: post.id,
+      code: error?.code || error?.name || "unknown",
+      status: error?.status,
+    });
+    await editEphemeral(interaction, "일정을 해석하지 못했습니다. 날짜와 시간을 포함해 다시 시도해 주세요.");
+  }
 }
 
 async function submitParticipantLeave(interaction, post) {
@@ -1194,7 +1279,63 @@ function buildPartyThreadName(post) {
 async function processExpiryJobs() {
   await closeMissingPosts();
   await sendExpiryReminderDms();
+  await sendGameStartNotices();
   await deleteExpiredPosts();
+}
+
+async function sendGameStartNotices() {
+  const now = Date.now();
+  const posts = store.listActivePosts().filter((post) => {
+    return (
+      Number.isFinite(post.confirmedStartAt) &&
+      Boolean(post.threadId) &&
+      post.confirmedStartAt > now &&
+      post.confirmedStartAt <= now + GAME_START_NOTICE_WINDOW_MS &&
+      !isPostClosed(post, now)
+    );
+  });
+
+  await Promise.allSettled(posts.map((post) => sendGameStartNotice(post, now)));
+}
+
+async function sendGameStartNotice(post, now) {
+  const currentPost = store.getPartyPost(post.id) || post;
+  if (
+    currentPost.status !== "active" ||
+    !currentPost.threadId ||
+    !Number.isFinite(currentPost.confirmedStartAt) ||
+    currentPost.confirmedStartAt !== post.confirmedStartAt ||
+    currentPost.confirmedStartAt <= now ||
+    currentPost.confirmedStartAt > now + GAME_START_NOTICE_WINDOW_MS ||
+    isPostClosed(currentPost, now)
+  ) {
+    return;
+  }
+
+  const participantIds = store
+    .listParticipants(currentPost.id)
+    .map((participant) => participant.userId);
+  const messages = buildGameStartNoticeMessages(
+    currentPost.confirmedStartAt,
+    participantIds,
+    now,
+  );
+  if (!messages.length) return;
+
+  try {
+    const thread = await client.channels.fetch(currentPost.threadId);
+    if (!thread) throw Object.assign(new Error("thread_unavailable"), { code: "thread_unavailable" });
+    if (thread.archived) await thread.setArchived(false);
+    for (const message of messages) {
+      await thread.send(message);
+    }
+  } catch (error) {
+    console.error("game_start_notice_failed", {
+      postId: currentPost.id,
+      code: error?.code || "unknown",
+      error,
+    });
+  }
 }
 
 async function closeMissingPosts() {
@@ -1426,17 +1567,6 @@ function canMemberCreate(guildId, member) {
   if (creatorRoles.length === 0) return true;
 
   return creatorRoles.some((roleId) => member.roles.cache.has(roleId));
-}
-
-function canManagePost(member, post) {
-  return member.user.id === post.authorId || isGuildManager(member);
-}
-
-function isGuildManager(member) {
-  return (
-    member.permissions.has(PermissionFlagsBits.Administrator) ||
-    member.permissions.has(PermissionFlagsBits.ManageGuild)
-  );
 }
 
 function renderSettings(guildId) {

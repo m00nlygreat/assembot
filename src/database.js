@@ -59,6 +59,8 @@ export class Store {
         topic TEXT NOT NULL,
         capacity INTEGER NOT NULL,
         event_time TEXT NOT NULL,
+        confirmed_start_at INTEGER,
+        confirmed_end_at INTEGER,
         description TEXT,
         game_url TEXT,
         game_thumbnail_url TEXT,
@@ -99,6 +101,8 @@ export class Store {
     }
     this.addColumnIfMissing("party_posts", "thread_id", "TEXT");
     this.addColumnIfMissing("party_posts", "post_message", "TEXT NOT NULL DEFAULT ''");
+    this.addColumnIfMissing("party_posts", "confirmed_start_at", "INTEGER");
+    this.addColumnIfMissing("party_posts", "confirmed_end_at", "INTEGER");
     this.addColumnIfMissing("party_posts", "expiry_reminded_at", "INTEGER");
     this.addColumnIfMissing("party_posts", "expiry_enabled", "INTEGER NOT NULL DEFAULT 1");
     this.addColumnIfMissing("party_posts", "game_url", "TEXT");
@@ -225,15 +229,25 @@ export class Store {
   }
 
   createPartyPost(input) {
+    const confirmedStartAt = input.confirmedStartAt ?? null;
+    const confirmedEndAt = input.confirmedEndAt ?? null;
+    if (
+      (confirmedStartAt !== null || confirmedEndAt !== null) &&
+      !isValidConfirmedSchedule(confirmedStartAt, confirmedEndAt)
+    ) {
+      throw new Error("Invalid confirmed schedule");
+    }
+
     const now = this.now();
     const result = this.db
       .prepare(`
         INSERT INTO party_posts (
           guild_id, channel_id, author_id, topic, capacity, event_time,
-          description, game_url, game_thumbnail_url, post_message, mention_role_id,
+          confirmed_start_at, confirmed_end_at, description, game_url, game_thumbnail_url,
+          post_message, mention_role_id,
           expires_at, expiry_enabled, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         input.guildId,
@@ -242,6 +256,8 @@ export class Store {
         input.topic,
         input.capacity,
         input.eventTime,
+        confirmedStartAt,
+        confirmedEndAt,
         input.description || null,
         input.gameUrl || null,
         input.gameThumbnailUrl || null,
@@ -303,6 +319,11 @@ export class Store {
     return post ? normalizePost(post) : null;
   }
 
+  getPartyPostByThread(threadId) {
+    const post = this.db.prepare("SELECT * FROM party_posts WHERE thread_id = ?").get(threadId);
+    return post ? normalizePost(post) : null;
+  }
+
   markActivePostDeletedByMessage(messageId) {
     const result = this.db
       .prepare(`
@@ -330,8 +351,38 @@ export class Store {
         fields.gameUrl || null,
         fields.gameThumbnailUrl || null,
         this.now(),
-        postId,
-      );
+      postId,
+    );
+  }
+
+  setConfirmedSchedule(postId, confirmedStartAt, confirmedEndAt) {
+    if (!isValidConfirmedSchedule(confirmedStartAt, confirmedEndAt)) {
+      throw new Error("Invalid confirmed schedule");
+    }
+
+    const now = this.now();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this.db
+        .prepare(`
+        UPDATE party_posts
+        SET confirmed_start_at = ?, confirmed_end_at = ?,
+            content_revision = content_revision + 1, updated_at = ?
+          WHERE id = ?
+        `)
+        .run(
+          confirmedStartAt,
+          confirmedEndAt,
+          now,
+          postId,
+        );
+      if (result.changes !== 1) throw new Error("Party post not found");
+      this.db.exec("COMMIT");
+      return true;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   updateGameThumbnail(postId, gameThumbnailUrl) {
@@ -626,6 +677,8 @@ function normalizePost(row) {
     topic: row.topic,
     capacity: row.capacity,
     eventTime: row.event_time,
+    confirmedStartAt: row.confirmed_start_at ?? null,
+    confirmedEndAt: row.confirmed_end_at ?? null,
     description: row.description,
     gameUrl: row.game_url,
     gameThumbnailUrl: row.game_thumbnail_url,
@@ -645,6 +698,11 @@ function normalizePost(row) {
     syncRetryAt: row.sync_retry_at,
     syncLastError: row.sync_last_error,
   };
+}
+
+function isValidConfirmedSchedule(startAt, endAt) {
+  return Number.isFinite(startAt)
+    && (endAt === null || (Number.isFinite(endAt) && endAt > startAt));
 }
 
 function normalizeErrorCode(error) {

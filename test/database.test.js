@@ -37,6 +37,8 @@ test("새 동기화 컬럼과 부분 고유 인덱스를 반복 마이그레이�
   assert.ok(settingColumns.includes("expiry_enabled"));
   const columns = store.db.prepare("PRAGMA table_info(party_posts)").all().map((column) => column.name);
   for (const name of [
+    "confirmed_start_at",
+    "confirmed_end_at",
     "thread_info_message_id",
     "thread_info_pinned",
     "content_revision",
@@ -50,6 +52,51 @@ test("새 동기화 컬럼과 부분 고유 인덱스를 반복 마이그레이�
   const indexes = store.db.prepare("PRAGMA index_list(party_posts)").all().map((index) => index.name);
   assert.ok(indexes.includes("idx_party_posts_thread_info_message_id"));
 }));
+
+test("기존 모집의 event_time을 보존하면서 확정 일정 컬럼을 추가한다", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "assembot-schedule-legacy-test-"));
+  const databasePath = path.join(directory, "legacy.sqlite");
+  const legacy = new DatabaseSync(databasePath);
+  legacy.exec(`
+    CREATE TABLE party_posts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      message_id TEXT UNIQUE,
+      author_id TEXT NOT NULL,
+      post_message TEXT NOT NULL DEFAULT '',
+      topic TEXT NOT NULL,
+      capacity INTEGER NOT NULL,
+      event_time TEXT NOT NULL,
+      description TEXT,
+      game_url TEXT,
+      game_thumbnail_url TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      expires_at INTEGER NOT NULL,
+      expiry_enabled INTEGER NOT NULL DEFAULT 1,
+      expiry_reminded_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    INSERT INTO party_posts (
+      guild_id, channel_id, author_id, topic, capacity, event_time,
+      description, status, expires_at, expiry_enabled, created_at, updated_at
+    ) VALUES ('guild', 'channel', 'author', '주제', 4, '기존 자유 일정',
+      '설명', 'active', 0, 1, 1, 1);
+  `);
+  legacy.close();
+
+  const store = new Store(databasePath);
+  try {
+    const post = store.getPartyPost(1);
+    assert.equal(post.eventTime, "기존 자유 일정");
+    assert.equal(post.confirmedStartAt, null);
+    assert.equal(post.confirmedEndAt, null);
+  } finally {
+    store.db.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test("기존 서버의 유지기한 설정은 자동 삭제 설정값을 이어받아 마이그레이션한다", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "assembot-legacy-test-"));
@@ -184,6 +231,115 @@ test("참가·취소·수정·연장을 같은 트랜잭션 revision에 반영�
   });
   assert.equal(store.getPartyPost(id).contentRevision, 6);
   assert.deepEqual(store.listParticipants(id).map((item) => item.userId), ["author"]);
+}));
+
+test("확정 일정은 자유 텍스트를 보존하면서 두 timestamp와 revision을 함께 저장한다", () => withStore((store) => {
+  const id = createPost(store);
+  const startAt = Date.parse("2026-08-22T20:00:00+09:00");
+  const endAt = startAt + 60 * 60 * 1000;
+
+  assert.equal(store.getPartyPost(id).confirmedStartAt, null);
+  assert.equal(store.setConfirmedSchedule(id, startAt, endAt), true);
+
+  const post = store.getPartyPost(id);
+  assert.equal(post.eventTime, "오늘");
+  assert.equal(post.confirmedStartAt, startAt);
+  assert.equal(post.confirmedEndAt, endAt);
+  assert.equal(post.contentRevision, 2);
+}));
+
+test("최초 모집 저장 시 확정 일정도 함께 저장한다", () => withStore((store) => {
+  const startAt = Date.parse("2026-08-22T20:00:00+09:00");
+  const endAt = startAt + 60 * 60 * 1000;
+  const id = store.createPartyPost({
+    guildId: "guild",
+    channelId: "channel",
+    authorId: "author",
+    topic: "주제",
+    capacity: 4,
+    eventTime: "이번 주 토요일 오후 8시부터 9시",
+    confirmedStartAt: startAt,
+    confirmedEndAt: endAt,
+    description: "설명",
+    expiresAt: Date.now() + 60_000,
+    expiryEnabled: true,
+  });
+
+  const post = store.getPartyPost(id);
+  assert.equal(post.eventTime, "이번 주 토요일 오후 8시부터 9시");
+  assert.equal(post.confirmedStartAt, startAt);
+  assert.equal(post.confirmedEndAt, endAt);
+  assert.equal(post.contentRevision, 1);
+}));
+
+test("최초 모집 저장은 잘못된 확정 일정 범위를 거부한다", () => withStore((store) => {
+  assert.throws(
+    () => store.createPartyPost({
+      guildId: "guild",
+      channelId: "channel",
+      authorId: "author",
+      topic: "주제",
+      capacity: 4,
+      eventTime: "오늘",
+      confirmedStartAt: 200,
+      confirmedEndAt: 100,
+      description: "설명",
+      expiresAt: Date.now() + 60_000,
+      expiryEnabled: true,
+    }),
+    /Invalid confirmed schedule/,
+  );
+  assert.equal(store.listActivePosts().length, 0);
+}));
+
+test("확정 종료가 없으면 종료 timestamp를 NULL로 원자 저장한다", () => withStore((store) => {
+  const id = createPost(store);
+  const startAt = Date.parse("2026-08-22T20:00:00+09:00");
+
+  assert.equal(store.setConfirmedSchedule(id, startAt, null), true);
+  const post = store.getPartyPost(id);
+  assert.equal(post.confirmedStartAt, startAt);
+  assert.equal(post.confirmedEndAt, null);
+  assert.equal(post.contentRevision, 2);
+}));
+
+test("확정 일정 저장은 유효하지 않은 범위를 거부하고 기존 값을 바꾸지 않는다", () => withStore((store) => {
+  const id = createPost(store);
+  assert.throws(
+    () => store.setConfirmedSchedule(id, 200, 100),
+    /Invalid confirmed schedule/,
+  );
+  assert.deepEqual(
+    store.getPartyPost(id),
+    { ...store.getPartyPost(id), confirmedStartAt: null, confirmedEndAt: null },
+  );
+}));
+
+test("확정 일정의 두 열은 하나의 DB 트랜잭션으로 원자적으로 처리한다", () => withStore((store) => {
+  const id = createPost(store);
+  store.db.exec(`
+    CREATE TRIGGER fail_confirmed_schedule
+    BEFORE UPDATE OF confirmed_start_at ON party_posts
+    BEGIN
+      SELECT RAISE(ABORT, 'schedule write failed');
+    END;
+  `);
+
+  assert.throws(
+    () => store.setConfirmedSchedule(id, 200, 300),
+    /schedule write failed/,
+  );
+  const post = store.getPartyPost(id);
+  assert.equal(post.confirmedStartAt, null);
+  assert.equal(post.confirmedEndAt, null);
+  assert.equal(post.contentRevision, 1);
+}));
+
+test("저장된 전용 스레드로 모집을 조회한다", () => withStore((store) => {
+  const id = createPost(store);
+  store.attachThread(id, "thread-id");
+  assert.equal(store.getPartyPostByThread("thread-id").id, id);
+  assert.equal(store.getPartyPostByThread("other-thread"), null);
 }));
 
 test("표현별 revision과 실패 백오프를 독립 기록한다", () => withStore((store) => {
