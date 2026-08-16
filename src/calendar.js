@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Resvg } from "@resvg/resvg-js";
 
 export const CALENDAR_TIME_ZONE = "Asia/Seoul";
@@ -41,6 +43,8 @@ const CALENDAR_FONT_FILES = [
   process.platform === "win32" ? "C:/Windows/Fonts/seguiemj.ttf" : null,
   "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
 ].filter(Boolean).filter((file) => fs.existsSync(file));
+const TWEMOJI_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../node_modules/@twemoji/svg");
+const EMOJI_CACHE = new Map();
 const WEEKDAY_LABELS = ["일", "월", "화", "수", "목", "금", "토"];
 const CLOSED_EVENT_COLOR = ["#293548", "#9aa8b9"];
 const EVENT_COLORS = [
@@ -116,7 +120,8 @@ export function buildCalendarModel(posts = [], now = Date.now(), timeZone = CALE
 export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
   const timeZone = options.timeZone || CALENDAR_TIME_ZONE;
   const model = buildCalendarModel(posts, now, timeZone);
-  const title = escapeXml(normalizeCalendarText(options.title, "Assembot Calendar"));
+  const titleText = normalizeCalendarText(options.title, "Assembot Calendar");
+  const title = escapeXml(titleText);
   const rangeLabel = escapeXml(formatRangeLabel(model.startKey, model.days.at(-1).dateKey));
   const identity = options.userId
     ? ` data-user-id="${escapeXml(options.userId)}"`
@@ -127,7 +132,7 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
     `  <clipPath id="calendar-frame-clip"><rect x="${FRAME_X}" y="${FRAME_Y}" width="${FRAME_WIDTH}" height="${FRAME_HEIGHT}" rx="14"/></clipPath>`,
     "</defs>",
     `<rect width="${CALENDAR_WIDTH}" height="${CALENDAR_HEIGHT}" fill="#091421"/>`,
-    `<text data-field="title" x="36" y="55" fill="#f3f6fb" font-family="${SVG_FONT_FAMILY}" font-size="31" font-weight="800">${title}</text>`,
+    renderCalendarInlineText(titleText, 36, 55, 31, 800, "#f3f6fb", "title"),
     `<text data-field="range" x="1500" y="55" text-anchor="end" fill="#f3f6fb" font-family="${SVG_FONT_FAMILY}" font-size="24" font-weight="700">${rangeLabel}</text>`,
     `<rect x="${FRAME_X}" y="${FRAME_Y}" width="${FRAME_WIDTH}" height="${FRAME_HEIGHT}" rx="14" fill="#0b1a29" stroke="#415269" stroke-width="2"/>`,
     `<g clip-path="url(#calendar-frame-clip)">`,
@@ -165,8 +170,8 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
       parts.push(`<g data-field="event" data-post-id="${escapeXml(event.id ?? "")}" data-status="${event.status}" data-icon="${escapeXml(event.icon)}">`);
       parts.push(`<rect x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="${formatNumber(CELL_WIDTH - 30)}" height="${EVENT_CHIP_HEIGHT}" rx="6" fill="${fill}"/>`);
       parts.push(`<rect data-field="event-bar" data-status="${event.status}" x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="7" height="${EVENT_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
-      parts.push(`<text data-field="event-status-icon" x="${formatNumber(x + 31)}" y="${formatNumber(eventY + 24)}" fill="${accent}" font-family="${SVG_FONT_FAMILY}" font-size="18" font-weight="800">${escapeXml(event.icon)}</text>`);
-      parts.push(`<text data-field="event-label" x="${formatNumber(x + 53)}" y="${formatNumber(eventY + 24)}" fill="#f4f7fb" font-family="${SVG_FONT_FAMILY}" font-size="16" font-weight="600">${escapeXml(truncateCalendarText(label, 18))}</text>`);
+      parts.push(renderCalendarStatusIcon(event.icon, x + 31, eventY + 24, 18, accent));
+      parts.push(renderCalendarInlineText(truncateCalendarText(label, 18), x + 53, eventY + 24, 16, 600, "#f4f7fb", "event-label"));
       parts.push("</g>");
     }
     parts.push("</g>");
@@ -219,6 +224,81 @@ export function escapeIcsText(value) {
     .replace(/;/g, "\\;")
     .replace(/,/g, "\\,")
     .replace(/\r\n|\r|\n/g, "\\n");
+}
+
+function renderCalendarStatusIcon(value, x, baseline, fontSize, fill) {
+  const emoji = value === "✔" ? null : getEmojiSvg(value);
+  if (!emoji) {
+    return `<text data-field="event-status-icon" x="${formatNumber(x)}" y="${formatNumber(baseline)}" fill="${fill}" font-family="${SVG_FONT_FAMILY}" font-size="${fontSize}" font-weight="800">${escapeXml(value)}</text>`;
+  }
+
+  const size = fontSize;
+  return `<svg data-field="event-status-icon" x="${formatNumber(x)}" y="${formatNumber(baseline - size * 0.86)}" width="${size}" height="${size}" viewBox="0 0 36 36">${emoji}</svg>`;
+}
+
+function renderCalendarInlineText(value, x, baseline, fontSize, fontWeight, fill, dataField) {
+  const graphemes = splitGraphemes(value);
+  if (!graphemes.some((grapheme) => getEmojiSvg(grapheme))) {
+    return `<text data-field="${dataField}" x="${formatNumber(x)}" y="${formatNumber(baseline)}" fill="${fill}" font-family="${SVG_FONT_FAMILY}" font-size="${fontSize}" font-weight="${fontWeight}">${escapeXml(value)}</text>`;
+  }
+
+  const parts = [];
+  let cursor = x;
+  let textRun = "";
+  const flushText = () => {
+    if (!textRun) return;
+    parts.push(`<text x="${formatNumber(cursor)}" y="${formatNumber(baseline)}" fill="${fill}" font-family="${SVG_FONT_FAMILY}" font-size="${fontSize}" font-weight="${fontWeight}">${escapeXml(textRun)}</text>`);
+    cursor += estimateCalendarTextWidth(textRun, fontSize);
+    textRun = "";
+  };
+
+  for (const grapheme of graphemes) {
+    const emoji = getEmojiSvg(grapheme);
+    if (!emoji) {
+      textRun += grapheme;
+      continue;
+    }
+    flushText();
+    const size = fontSize;
+    parts.push(`<svg x="${formatNumber(cursor)}" y="${formatNumber(baseline - size * 0.86)}" width="${size}" height="${size}" viewBox="0 0 36 36">${emoji}</svg>`);
+    cursor += size;
+  }
+  flushText();
+  return `<g data-field="${dataField}">${parts.join("")}</g>`;
+}
+
+function estimateCalendarTextWidth(value, fontSize) {
+  let width = 0;
+  for (const character of String(value)) {
+    if (/\s/u.test(character)) {
+      width += fontSize * 0.35;
+    } else if (/[\p{Script=Hangul}\p{Script=Han}]/u.test(character)) {
+      width += fontSize;
+    } else {
+      width += fontSize * 0.56;
+    }
+  }
+  return width;
+}
+
+function getEmojiSvg(grapheme) {
+  if (EMOJI_CACHE.has(grapheme)) return EMOJI_CACHE.get(grapheme);
+  const originalCode = [...grapheme].map((character) => character.codePointAt(0).toString(16)).join("-");
+  const normalizedCode = [...grapheme]
+    .map((character) => character.codePointAt(0))
+    .filter((codePoint) => codePoint !== 0xfe0f)
+    .map((codePoint) => codePoint.toString(16))
+    .join("-");
+  for (const code of new Set([normalizedCode, originalCode])) {
+    const file = path.join(TWEMOJI_DIRECTORY, `${code}.svg`);
+    if (!fs.existsSync(file)) continue;
+    const source = fs.readFileSync(file, "utf8");
+    const innerSvg = source.replace(/^\s*<svg\b[^>]*>/i, "").replace(/<\/svg>\s*$/i, "");
+    EMOJI_CACHE.set(grapheme, innerSvg);
+    return innerSvg;
+  }
+  EMOJI_CACHE.set(grapheme, null);
+  return null;
 }
 
 export function buildIcsCalendar(posts = [], options = {}) {
