@@ -746,7 +746,9 @@ function buildCalendarQueryOptions(options = {}) {
 }
 
 function buildCalendarStatusFilter(status, now) {
-  if (status === "all") return { sql: "", args: [] };
+  if (status === "all") {
+    return { sql: "AND status <> 'deleted'", args: [] };
+  }
   if (status === "active") {
     return {
       sql: "AND status = 'active' AND (expiry_enabled = 0 OR expires_at > ?)",
@@ -754,7 +756,7 @@ function buildCalendarStatusFilter(status, now) {
     };
   }
   return {
-    sql: "AND (status <> 'active' OR (status = 'active' AND expiry_enabled = 1 AND expires_at <= ?))",
+    sql: "AND status <> 'deleted' AND (status <> 'active' OR (status = 'active' AND expiry_enabled = 1 AND expires_at <= ?))",
     args: [now],
   };
 }

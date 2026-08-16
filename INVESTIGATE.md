@@ -39,7 +39,7 @@
 | --- | --- | --- |
 | `from` | `YYYY-MM-DD` | 서울 현지 날짜 기준 시작일, 포함 |
 | `to` | `YYYY-MM-DD` | 서울 현지 날짜 기준 종료일, 포함 |
-| `status` | `all`, `active`, `closed` | 상태 필터. 기본값은 `all` |
+| `status` | `all`, `active`, `closed` | 상태 필터. 기본값은 `all`; 활성·마감은 포함하고 `deleted`는 항상 제외 |
 
 예시:
 
@@ -62,7 +62,7 @@
 
 - 서버 캘린더는 `guild_id + confirmed_start_at` 범위 인덱스를 사용한다.
 - 사용자 캘린더는 작성자 조회와 참가자 조회를 `UNION`으로 분리해 작성자·참가자 인덱스를 각각 사용할 수 있게 했다.
-- `status=active`는 현재 유효한 활성 모집만, `status=closed`는 DB 종료 상태 또는 유지기한이 지난 활성 모집을 의미한다.
+- `status=all`은 활성·마감 모집을 모두 포함하고 `deleted` 상태는 제외한다. `status=active`는 현재 유효한 활성 모집만, `status=closed`는 삭제되지 않은 DB 종료 상태 또는 유지기한이 지난 활성 모집을 의미한다.
 - 기존 메서드 호출도 옵션을 생략하면 기본 4주 범위를 사용한다.
 
 ## 남은 운영 과제

@@ -89,6 +89,12 @@ test("SVG는 활성·마감 모집을 아이콘과 막대 색상으로 구분한
       confirmedStartAt: Date.parse("2026-08-12T20:00:00+09:00"),
       topic: "마감 레이드",
     },
+    {
+      id: 3,
+      status: "deleted",
+      confirmedStartAt: Date.parse("2026-08-13T20:00:00+09:00"),
+      topic: "삭제된 레이드",
+    },
   ], NOW, { userId: USER_ID });
 
   assert.equal((svg.match(/data-field="day"/g) || []).length, 28);
@@ -98,6 +104,7 @@ test("SVG는 활성·마감 모집을 아이콘과 막대 색상으로 구분한
   assert.equal(svg.includes("20:00 A&B <레이드>"), false);
   assert.match(svg, /data-field="event"[^>]*data-status="active"[^>]*data-icon="🤘"/);
   assert.match(svg, /data-field="event"[^>]*data-status="closed"[^>]*data-icon="✔"/);
+  assert.doesNotMatch(svg, /삭제된 레이드/);
   const activeBarColor = svg.match(/data-field="event-bar" data-status="active"[^>]*fill="([^"]+)"/)?.[1];
   const closedBarColor = svg.match(/data-field="event-bar" data-status="closed"[^>]*fill="([^"]+)"/)?.[1];
   assert.ok(activeBarColor);
@@ -173,6 +180,12 @@ test("ICS는 활성·마감 확정 일정마다 VEVENT를 만들고 KST와 특�
       topic: "제외",
     },
     {
+      id: 3,
+      status: "deleted",
+      confirmedStartAt: Date.parse("2026-08-24T20:00:00+09:00"),
+      topic: "삭제되어 제외",
+    },
+    {
       id: 4,
       status: "active",
       confirmedStartAt: null,
@@ -186,6 +199,7 @@ test("ICS는 활성·마감 확정 일정마다 VEVENT를 만들고 KST와 특�
   assert.ok(ics.includes("SUMMARY:레이드\\, A\\; B\\\\C"));
   assert.ok(ics.includes("DESCRIPTION:토요일\\n저녁"));
   assert.match(ics, /SUMMARY:제외/);
+  assert.doesNotMatch(ics, /삭제되어 제외/);
   assert.match(ics, /X-ASSEMBOT-STATUS:expired/);
   assert.match(ics, /DTSTAMP:20260816T030000Z/);
   assert.match(ics, /\r\nEND:VCALENDAR\r\n$/);

@@ -75,6 +75,7 @@ export function buildCalendarModel(posts = [], now = Date.now(), timeZoneOrOptio
   const eventsByDate = new Map(range.days.map((day) => [day.dateKey, []]));
 
   for (const post of posts) {
+    if (post?.status === "deleted") continue;
     if (post?.confirmedStartAt == null || post.confirmedStartAt === "") continue;
     const startAt = Number(post?.confirmedStartAt);
     if (!Number.isFinite(startAt)) continue;
@@ -325,6 +326,7 @@ export function buildIcsCalendar(posts = [], options = {}) {
   const now = options.now ?? Date.now();
   const timeZone = options.timeZone || CALENDAR_TIME_ZONE;
   const scheduledPosts = posts
+    .filter((post) => post?.status !== "deleted")
     .filter((post) => post?.confirmedStartAt != null && post.confirmedStartAt !== "")
     .filter((post) => Number.isFinite(Number(post?.confirmedStartAt)))
     .sort((left, right) => Number(left.confirmedStartAt) - Number(right.confirmedStartAt) || Number(left.id) - Number(right.id));

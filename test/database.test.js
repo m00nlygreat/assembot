@@ -321,6 +321,11 @@ test("캘린더 쿼리는 기본 4주 범위와 상태·사용자 필터를 적�
     startAt: Date.parse("2026-08-11T20:00:00+09:00"),
   });
   store.markPostStatus(closedId, "expired");
+  const deletedId = createCalendarPost({
+    topic: "삭제된 모집",
+    startAt: Date.parse("2026-08-12T20:00:00+09:00"),
+  });
+  store.markPostStatus(deletedId, "deleted");
   const futureId = createCalendarPost({
     topic: "기본 범위 이후",
     startAt: Date.parse("2026-09-06T20:00:00+09:00"),
@@ -350,6 +355,7 @@ test("캘린더 쿼리는 기본 4주 범위와 상태·사용자 필터를 적�
     store.listUserConfirmedPosts("calendar-user", { now }).map((post) => post.id),
     [activeId],
   );
+  assert.equal(store.getPartyPost(deletedId).status, "deleted");
   assert.equal(store.getPartyPost(oldId).topic, "기본 범위 이전");
 }));
 
