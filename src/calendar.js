@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { Resvg } from "@resvg/resvg-js";
 
 export const CALENDAR_TIME_ZONE = "Asia/Seoul";
@@ -23,6 +24,18 @@ const EVENT_TOP = 62;
 const EVENT_CHIP_HEIGHT = 36;
 const EVENT_CHIP_GAP = 7;
 const FONT_FAMILY = process.platform === "win32" ? "Malgun Gothic" : "Noto Sans CJK KR";
+const CALENDAR_FONT_FILES = [
+  process.env.ASSEMBOT_FONT_PATH,
+  process.env.ASSEMBOT_BOLD_FONT_PATH,
+  process.platform === "win32" ? "C:/Windows/Fonts/malgun.ttf" : null,
+  process.platform === "win32" ? "C:/Windows/Fonts/malgunbd.ttf" : null,
+  "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+  "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+  "/usr/share/fonts/truetype/noto/NotoSansKR-Regular.ttf",
+  "/usr/share/fonts/truetype/noto/NotoSansKR-Bold.ttf",
+  process.platform === "win32" ? "C:/Windows/Fonts/seguiemj.ttf" : null,
+  "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+].filter(Boolean).filter((file) => fs.existsSync(file));
 const WEEKDAY_LABELS = ["일", "월", "화", "수", "목", "금", "토"];
 const CLOSED_EVENT_COLOR = ["#293548", "#9aa8b9"];
 const EVENT_COLORS = [
@@ -179,6 +192,7 @@ export function renderCalendarPng(svg, scale = CALENDAR_PNG_SCALE) {
   if (!Number.isFinite(scale) || scale <= 0) throw new Error("Invalid calendar PNG scale");
   const renderer = new Resvg(svg, {
     font: {
+      fontFiles: CALENDAR_FONT_FILES,
       loadSystemFonts: true,
       defaultFontFamily: FONT_FAMILY,
     },

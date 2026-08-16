@@ -80,6 +80,12 @@ docker compose up -d
 docker compose logs -f bot
 ```
 
+Dockerfile 또는 글꼴을 변경한 뒤에는 기존 이미지를 재사용하지 않도록 다음처럼 다시 빌드합니다.
+
+```bash
+docker compose up -d --build
+```
+
 특정 서버에만 커맨드를 등록할 때는 Docker에서도 같은 인자를 사용합니다.
 
 ```bash
