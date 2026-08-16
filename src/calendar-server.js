@@ -146,9 +146,10 @@ export async function handleCalendarRequest(request, response, {
     ? store.listUserConfirmedPosts(route.userId)
     : store.listGuildConfirmedPosts(route.serverId);
   const downloadPrefix = isUserCalendar ? `u${route.userId}` : route.serverId;
+  const contentDisposition = route.format === "ics" ? "attachment" : "inline";
   const commonHeaders = {
     "Cache-Control": "no-store",
-    "Content-Disposition": `attachment; filename="assembot-${downloadPrefix}.${route.format}"`,
+    "Content-Disposition": `${contentDisposition}; filename="assembot-${downloadPrefix}.${route.format}"`,
     "X-Content-Type-Options": "nosniff",
   };
 
