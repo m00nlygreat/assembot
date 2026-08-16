@@ -293,6 +293,66 @@ test("서버 캘린더 조회는 해당 서버의 활성 및 마감 확정 모�
   );
 }));
 
+test("캘린더 쿼리는 기본 4주 범위와 상태·사용자 필터를 적용한다", () => withStore((store) => {
+  const now = Date.parse("2026-08-16T12:00:00+09:00");
+  const createCalendarPost = ({ topic, startAt, authorId = "author", guildId = "calendar-guild" }) => store.createPartyPost({
+    guildId,
+    channelId: "channel",
+    authorId,
+    topic,
+    capacity: 4,
+    eventTime: "일정",
+    confirmedStartAt: startAt,
+    expiresAt: now + 60_000,
+    expiryEnabled: true,
+  });
+
+  const oldId = createCalendarPost({
+    topic: "기본 범위 이전",
+    startAt: Date.parse("2026-08-08T23:59:00+09:00"),
+  });
+  const activeId = createCalendarPost({
+    topic: "기본 범위 활성",
+    startAt: Date.parse("2026-08-10T20:00:00+09:00"),
+    authorId: "calendar-user",
+  });
+  const closedId = createCalendarPost({
+    topic: "기본 범위 마감",
+    startAt: Date.parse("2026-08-11T20:00:00+09:00"),
+  });
+  store.markPostStatus(closedId, "expired");
+  const futureId = createCalendarPost({
+    topic: "기본 범위 이후",
+    startAt: Date.parse("2026-09-06T20:00:00+09:00"),
+  });
+
+  assert.deepEqual(
+    store.listGuildConfirmedPosts("calendar-guild", { now }).map((post) => post.id),
+    [activeId, closedId],
+  );
+  assert.deepEqual(
+    store.listGuildConfirmedPosts("calendar-guild", { now, status: "active" }).map((post) => post.id),
+    [activeId],
+  );
+  assert.deepEqual(
+    store.listGuildConfirmedPosts("calendar-guild", { now, status: "closed" }).map((post) => post.id),
+    [closedId],
+  );
+  assert.deepEqual(
+    store.listGuildConfirmedPosts("calendar-guild", {
+      startAt: Date.parse("2026-09-01T00:00:00+09:00"),
+      endAt: Date.parse("2026-09-07T00:00:00+09:00"),
+      now,
+    }).map((post) => post.id),
+    [futureId],
+  );
+  assert.deepEqual(
+    store.listUserConfirmedPosts("calendar-user", { now }).map((post) => post.id),
+    [activeId],
+  );
+  assert.equal(store.getPartyPost(oldId).topic, "기본 범위 이전");
+}));
+
 test("비활동 자동 마감 대상은 유지기한 없는 활성 모집으로 제한한다", () => withStore((store) => {
   const noExpiryPostId = store.createPartyPost({
     guildId: "guild",

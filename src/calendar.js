@@ -2,11 +2,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Resvg } from "@resvg/resvg-js";
+import {
+  buildCalendarRange as buildResolvedCalendarRange,
+  CALENDAR_TIME_ZONE,
+  resolveCalendarRange,
+} from "./calendar-range.js";
 
-export const CALENDAR_TIME_ZONE = "Asia/Seoul";
-export const CALENDAR_START_OFFSET_DAYS = -7;
-export const CALENDAR_END_OFFSET_DAYS = 21;
-export const CALENDAR_DAY_COUNT = CALENDAR_END_OFFSET_DAYS - CALENDAR_START_OFFSET_DAYS;
+export {
+  CALENDAR_DAY_COUNT,
+  CALENDAR_END_OFFSET_DAYS,
+  CALENDAR_START_OFFSET_DAYS,
+  CALENDAR_TIME_ZONE,
+} from "./calendar-range.js";
+
 export const CALENDAR_PNG_SCALE = 2;
 
 const CALENDAR_WIDTH = 1_536;
@@ -14,7 +22,6 @@ const CALENDAR_HEIGHT = 1_024;
 const FRAME_X = 24;
 const FRAME_Y = 108;
 const FRAME_WIDTH = 1_488;
-const FRAME_HEIGHT = 884;
 const GRID_X = 33;
 const GRID_Y = 115;
 const GRID_WIDTH = 1_470;
@@ -22,6 +29,7 @@ const HEADER_HEIGHT = 66;
 const GRID_BOTTOM = 982;
 const CELL_WIDTH = GRID_WIDTH / 7;
 const CELL_HEIGHT = (GRID_BOTTOM - (GRID_Y + HEADER_HEIGHT)) / 4;
+const CALENDAR_BOTTOM_MARGIN = CALENDAR_HEIGHT - GRID_BOTTOM;
 const EVENT_TOP = 62;
 const EVENT_CHIP_HEIGHT = 36;
 const EVENT_CHIP_GAP = 7;
@@ -57,27 +65,12 @@ const EVENT_COLORS = [
 ];
 
 export function buildCalendarRange(now = Date.now(), timeZone = CALENDAR_TIME_ZONE) {
-  const todayKey = getLocalDateKey(now, timeZone);
-  const startKey = shiftDateKey(todayKey, CALENDAR_START_OFFSET_DAYS);
-  const endExclusiveKey = shiftDateKey(todayKey, CALENDAR_END_OFFSET_DAYS);
-  const days = Array.from({ length: CALENDAR_DAY_COUNT }, (_, index) => {
-    const dateKey = shiftDateKey(startKey, index);
-    const date = dateKeyToDate(dateKey);
-    return {
-      dateKey,
-      year: date.getUTCFullYear(),
-      month: date.getUTCMonth() + 1,
-      day: date.getUTCDate(),
-      weekday: date.getUTCDay(),
-      isToday: dateKey === todayKey,
-    };
-  });
-
-  return { todayKey, startKey, endExclusiveKey, days };
+  return buildResolvedCalendarRange(now, timeZone);
 }
 
-export function buildCalendarModel(posts = [], now = Date.now(), timeZone = CALENDAR_TIME_ZONE) {
-  const range = buildCalendarRange(now, timeZone);
+export function buildCalendarModel(posts = [], now = Date.now(), timeZoneOrOptions = CALENDAR_TIME_ZONE) {
+  const { timeZone, rangeOptions } = normalizeCalendarOptions(timeZoneOrOptions);
+  const range = resolveCalendarRange({ now, timeZone, ...rangeOptions });
   const nowTimestamp = toTimestamp(now);
   const eventsByDate = new Map(range.days.map((day) => [day.dateKey, []]));
 
@@ -114,27 +107,35 @@ export function buildCalendarModel(posts = [], now = Date.now(), timeZone = CALE
   return {
     ...range,
     days: range.days.map((day) => ({ ...day, events: eventsByDate.get(day.dateKey) })),
+    gridDays: range.gridDays.map((day) => ({
+      ...day,
+      events: eventsByDate.get(day.dateKey) || [],
+    })),
   };
 }
 
 export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
   const timeZone = options.timeZone || CALENDAR_TIME_ZONE;
-  const model = buildCalendarModel(posts, now, timeZone);
+  const model = buildCalendarModel(posts, now, { timeZone, range: options.range });
   const titleText = normalizeCalendarText(options.title, "Assembot Calendar");
   const title = escapeXml(titleText);
-  const rangeLabel = escapeXml(formatRangeLabel(model.startKey, model.days.at(-1).dateKey));
+  const rangeLabel = escapeXml(formatRangeLabel(model.startKey, model.endKey));
+  const rowCount = Math.ceil(model.gridDays.length / 7);
+  const gridBottom = GRID_Y + HEADER_HEIGHT + rowCount * CELL_HEIGHT;
+  const calendarHeight = gridBottom + CALENDAR_BOTTOM_MARGIN;
+  const frameHeight = gridBottom - FRAME_Y;
   const identity = options.userId
     ? ` data-user-id="${escapeXml(options.userId)}"`
     : options.serverId ? ` data-server-id="${escapeXml(options.serverId)}"` : "";
   const parts = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${CALENDAR_WIDTH}" height="${CALENDAR_HEIGHT}" viewBox="0 0 ${CALENDAR_WIDTH} ${CALENDAR_HEIGHT}" role="img" aria-label="${title} ${rangeLabel}"${identity}>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${CALENDAR_WIDTH}" height="${calendarHeight}" viewBox="0 0 ${CALENDAR_WIDTH} ${calendarHeight}" role="img" aria-label="${title} ${rangeLabel}"${identity}>`,
     "<defs>",
-    `  <clipPath id="calendar-frame-clip"><rect x="${FRAME_X}" y="${FRAME_Y}" width="${FRAME_WIDTH}" height="${FRAME_HEIGHT}" rx="14"/></clipPath>`,
+    `  <clipPath id="calendar-frame-clip"><rect x="${FRAME_X}" y="${FRAME_Y}" width="${FRAME_WIDTH}" height="${frameHeight}" rx="14"/></clipPath>`,
     "</defs>",
-    `<rect width="${CALENDAR_WIDTH}" height="${CALENDAR_HEIGHT}" fill="#091421"/>`,
+    `<rect width="${CALENDAR_WIDTH}" height="${calendarHeight}" fill="#091421"/>`,
     renderCalendarInlineText(titleText, 36, 55, 31, 800, "#f3f6fb", "title"),
     `<text data-field="range" x="1500" y="55" text-anchor="end" fill="#f3f6fb" font-family="${SVG_FONT_FAMILY}" font-size="24" font-weight="700">${rangeLabel}</text>`,
-    `<rect x="${FRAME_X}" y="${FRAME_Y}" width="${FRAME_WIDTH}" height="${FRAME_HEIGHT}" rx="14" fill="#0b1a29" stroke="#415269" stroke-width="2"/>`,
+    `<rect x="${FRAME_X}" y="${FRAME_Y}" width="${FRAME_WIDTH}" height="${frameHeight}" rx="14" fill="#0b1a29" stroke="#415269" stroke-width="2"/>`,
     `<g clip-path="url(#calendar-frame-clip)">`,
     `<rect x="${GRID_X}" y="${GRID_Y}" width="${GRID_WIDTH}" height="${HEADER_HEIGHT}" fill="#1a2b43"/>`,
   ];
@@ -145,8 +146,8 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
     parts.push(`<text data-field="weekday" data-weekday="${weekday}" x="${formatNumber(x)}" y="${GRID_Y + 44}" text-anchor="middle" fill="${color}" font-family="${SVG_FONT_FAMILY}" font-size="30" font-weight="800">${WEEKDAY_LABELS[weekday]}</text>`);
   }
 
-  for (let index = 0; index < model.days.length; index += 1) {
-    const day = model.days[index];
+  for (let index = 0; index < model.gridDays.length; index += 1) {
+    const day = model.gridDays[index];
     const x = GRID_X + (index % 7) * CELL_WIDTH;
     const y = GRID_Y + HEADER_HEIGHT + Math.floor(index / 7) * CELL_HEIGHT;
     const weekend = day.weekday === 0 || day.weekday === 6;
@@ -183,15 +184,30 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
 
   for (let column = 0; column <= 7; column += 1) {
     const x = GRID_X + column * CELL_WIDTH;
-    parts.push(`<line x1="${formatNumber(x)}" y1="${GRID_Y}" x2="${formatNumber(x)}" y2="${GRID_BOTTOM}" stroke="#2b3c50" stroke-width="1"/>`);
+    parts.push(`<line x1="${formatNumber(x)}" y1="${GRID_Y}" x2="${formatNumber(x)}" y2="${formatNumber(gridBottom)}" stroke="#2b3c50" stroke-width="1"/>`);
   }
-  for (let row = 0; row <= 4; row += 1) {
+  for (let row = 0; row <= rowCount; row += 1) {
     const y = GRID_Y + HEADER_HEIGHT + row * CELL_HEIGHT;
     parts.push(`<line x1="${GRID_X}" y1="${formatNumber(y)}" x2="${formatNumber(GRID_X + GRID_WIDTH)}" y2="${formatNumber(y)}" stroke="#2b3c50" stroke-width="1"/>`);
   }
   parts.push("</g>");
   parts.push("</svg>");
   return parts.join("");
+}
+
+function normalizeCalendarOptions(timeZoneOrOptions) {
+  if (typeof timeZoneOrOptions === "string") {
+    return { timeZone: timeZoneOrOptions, rangeOptions: {} };
+  }
+
+  const range = timeZoneOrOptions?.range || {};
+  return {
+    timeZone: timeZoneOrOptions?.timeZone || CALENDAR_TIME_ZONE,
+    rangeOptions: {
+      from: range.from || range.startKey || null,
+      to: range.to || range.endKey || null,
+    },
+  };
 }
 
 export function renderCalendarPng(svg, scale = CALENDAR_PNG_SCALE) {

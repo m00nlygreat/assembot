@@ -34,6 +34,32 @@ test("캘린더 날짜 계산은 연도 경계를 넘는다", () => {
   assert.equal(range.days.filter((day) => day.year === 2027).length, 20);
 });
 
+test("캘린더는 명시한 날짜 범위를 사용하고 주 단위 격자를 확장한다", () => {
+  const now = NOW;
+  const model = buildCalendarModel([
+    {
+      id: 11,
+      status: "active",
+      confirmedStartAt: Date.parse("2026-08-31T20:00:00+09:00"),
+      topic: "월말 일정",
+    },
+  ], now, {
+    timeZone: "Asia/Seoul",
+    range: { startKey: "2026-08-01", endKey: "2026-08-31" },
+  });
+  const svg = buildCalendarSvg([], now, {
+    range: { startKey: "2026-08-01", endKey: "2026-08-31" },
+  });
+
+  assert.equal(model.startKey, "2026-08-01");
+  assert.equal(model.endKey, "2026-08-31");
+  assert.equal(model.days.length, 31);
+  assert.equal(model.gridDays.length, 42);
+  assert.equal(model.days.at(-1).events[0].topic, "월말 일정");
+  assert.match(svg, /aria-label="Assembot Calendar 2026\. 8\. 1\. — 8\. 31\."/);
+  assert.match(svg, /height="1424\.5"/);
+});
+
 test("일정의 날짜와 시각은 UTC 저장값을 서울 현지 날짜·시각으로 변환한다", () => {
   const model = buildCalendarModel([
     {

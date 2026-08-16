@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { buildCalendarRange } from "./calendar-range.js";
 
 export class Store {
   constructor(filePath) {
@@ -127,6 +128,10 @@ export class Store {
         ON party_posts(status, sync_retry_at, content_revision, image_revision, thread_info_revision);
       CREATE INDEX IF NOT EXISTS idx_party_posts_calendar
         ON party_posts(guild_id, status, confirmed_start_at);
+      CREATE INDEX IF NOT EXISTS idx_party_posts_calendar_range
+        ON party_posts(guild_id, confirmed_start_at, id);
+      CREATE INDEX IF NOT EXISTS idx_party_posts_author_calendar
+        ON party_posts(author_id, confirmed_start_at, id);
       CREATE INDEX IF NOT EXISTS idx_participants_user
         ON participants(user_id, post_id);
     `);
@@ -637,36 +642,52 @@ export class Store {
       .map(normalizePost);
   }
 
-  listGuildConfirmedPosts(guildId) {
+  listGuildConfirmedPosts(guildId, options = {}) {
+    const query = buildCalendarQueryOptions(options);
+    const statusFilter = buildCalendarStatusFilter(query.status, query.now);
     return this.db
       .prepare(`
         SELECT * FROM party_posts
         WHERE guild_id = ?
-          AND confirmed_start_at IS NOT NULL
+          AND confirmed_start_at >= ?
+          AND confirmed_start_at < ?
+          ${statusFilter.sql}
         ORDER BY confirmed_start_at ASC, id ASC
       `)
-      .all(guildId)
+      .all(guildId, query.startAt, query.endAt, ...statusFilter.args)
       .map(normalizePost);
   }
 
-  listUserConfirmedPosts(userId) {
+  listUserConfirmedPosts(userId, options = {}) {
+    const query = buildCalendarQueryOptions(options);
+    const statusFilter = buildCalendarStatusFilter(query.status, query.now);
+    const rangeSql = "confirmed_start_at >= ? AND confirmed_start_at < ?";
     return this.db
       .prepare(`
+        SELECT * FROM party_posts
+        WHERE ${rangeSql}
+          AND author_id = ?
+          ${statusFilter.sql}
+        UNION
         SELECT party_posts.*
         FROM party_posts
-        WHERE party_posts.confirmed_start_at IS NOT NULL
-          AND (
-            party_posts.author_id = ?
-            OR EXISTS (
-              SELECT 1
-              FROM participants
-              WHERE participants.post_id = party_posts.id
-                AND participants.user_id = ?
-            )
-          )
-        ORDER BY party_posts.confirmed_start_at ASC, party_posts.id ASC
+        INNER JOIN participants
+          ON participants.post_id = party_posts.id
+        WHERE ${rangeSql}
+          AND participants.user_id = ?
+          ${statusFilter.sql}
+        ORDER BY confirmed_start_at ASC, id ASC
       `)
-      .all(userId, userId)
+      .all(
+        query.startAt,
+        query.endAt,
+        userId,
+        ...statusFilter.args,
+        query.startAt,
+        query.endAt,
+        userId,
+        ...statusFilter.args,
+      )
       .map(normalizePost);
   }
 
@@ -704,6 +725,38 @@ export class Store {
       .all(now, now + windowMs)
       .map(normalizePost);
   }
+}
+
+function buildCalendarQueryOptions(options = {}) {
+  const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+  const defaultRange = buildCalendarRange(now, options.timeZone);
+  const startAt = Number.isFinite(Number(options.startAt))
+    ? Number(options.startAt)
+    : defaultRange.startAt;
+  const endAt = Number.isFinite(Number(options.endAt))
+    ? Number(options.endAt)
+    : defaultRange.endAt;
+  if (!(startAt < endAt)) throw new RangeError("Calendar query range must be increasing");
+
+  const status = options.status || "all";
+  if (!["all", "active", "closed"].includes(status)) {
+    throw new RangeError("Calendar status must be all, active, or closed");
+  }
+  return { now, startAt, endAt, status };
+}
+
+function buildCalendarStatusFilter(status, now) {
+  if (status === "all") return { sql: "", args: [] };
+  if (status === "active") {
+    return {
+      sql: "AND status = 'active' AND (expiry_enabled = 0 OR expires_at > ?)",
+      args: [now],
+    };
+  }
+  return {
+    sql: "AND (status <> 'active' OR (status = 'active' AND expiry_enabled = 1 AND expires_at <= ?))",
+    args: [now],
+  };
 }
 
 function normalizeSettings(row) {

@@ -125,6 +125,42 @@ test("HTTP 서버는 PNG와 실시간 ICS를 제공한다", async () => {
   });
 });
 
+test("HTTP 서버는 날짜·상태 파라미터로 커스텀 캘린더를 제공한다", async () => {
+  await withServer([
+    {
+      id: 21,
+      status: "expired",
+      confirmedStartAt: Date.parse("2026-08-31T20:00:00+09:00"),
+      topic: "월말 일정",
+    },
+  ], async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}/cal/u${USER_ID}.svg?from=2026-08-01&to=2026-08-31&status=closed`,
+    );
+    const body = await response.text();
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("x-assembot-calendar-from"), "2026-08-01");
+    assert.equal(response.headers.get("x-assembot-calendar-to"), "2026-08-31");
+    assert.equal(response.headers.get("x-assembot-calendar-status"), "closed");
+    assert.match(body, /aria-label="Assembot Calendar 2026\. 8\. 1\. — 8\. 31\."/);
+    assert.match(body, /data-date="2026-08-31"/);
+  });
+});
+
+test("HTTP 서버는 잘못된 캘린더 범위와 상태를 400으로 거절한다", async () => {
+  await withServer([], async (baseUrl) => {
+    const invalidStatus = await fetch(`${baseUrl}/cal/u${USER_ID}.svg?status=unknown`);
+    assert.equal(invalidStatus.status, 400);
+
+    const invalidDate = await fetch(`${baseUrl}/cal/u${USER_ID}.svg?from=2026-02-30&to=2026-03-01`);
+    assert.equal(invalidDate.status, 400);
+
+    const oversizedRange = await fetch(`${baseUrl}/cal/u${USER_ID}.ics?from=2026-01-01&to=2026-04-01`);
+    assert.equal(oversizedRange.status, 400);
+  });
+});
+
 test("HTTP 서버는 잘못된 사용자 ID와 경로를 구분해 거절한다", async () => {
   await withServer([], async (baseUrl) => {
     const invalidId = await fetch(`${baseUrl}/cal/unot-a-user.svg`);

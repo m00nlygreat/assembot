@@ -4,8 +4,14 @@ import {
   buildIcsCalendar,
   renderCalendarPng,
 } from "./calendar.js";
+import {
+  CALENDAR_TIME_ZONE,
+  resolveCalendarRange,
+} from "./calendar-range.js";
 
 export const CALENDAR_SERVER_DEFAULT_HOST = "0.0.0.0";
+export const CALENDAR_MAX_RANGE_DAYS = 62;
+export const CALENDAR_STATUS_VALUES = ["all", "active", "closed"];
 const CALENDAR_TITLE_CACHE_TTL_MS = 5 * 60 * 1_000;
 const SNOWFLAKE_PATTERN = /^\d{17,20}$/;
 const USER_CALENDAR_ROUTE_PATTERN = /^\/cal\/u([^/]+)\.(svg|png|ics)$/;
@@ -31,6 +37,27 @@ export function parseCalendarRoute(pathname) {
   }
 
   return null;
+}
+
+export function parseCalendarQuery(searchParams, now = Date.now()) {
+  const from = readSingleQueryValue(searchParams, "from");
+  const to = readSingleQueryValue(searchParams, "to");
+  const status = readSingleQueryValue(searchParams, "status") || "all";
+  if (!CALENDAR_STATUS_VALUES.includes(status)) {
+    throw new RangeError("status must be all, active, or closed");
+  }
+
+  const range = resolveCalendarRange({
+    now,
+    timeZone: CALENDAR_TIME_ZONE,
+    from,
+    to,
+  });
+  if (range.days.length > CALENDAR_MAX_RANGE_DAYS) {
+    throw new RangeError(`Calendar range cannot exceed ${CALENDAR_MAX_RANGE_DAYS} days`);
+  }
+
+  return { ...range, status };
 }
 
 export function createCalendarServer({
@@ -142,15 +169,34 @@ export async function handleCalendarRequest(request, response, {
   const requestNowValue = typeof now === "function" ? now() : now;
   const requestNow = requestNowValue instanceof Date ? requestNowValue.getTime() : Number(requestNowValue);
   if (!Number.isFinite(requestNow)) throw new Error("Invalid calendar request time");
+
+  let calendarQuery;
+  try {
+    calendarQuery = parseCalendarQuery(url.searchParams, requestNow);
+  } catch (error) {
+    sendResponse(response, request.method, 400, "text/plain; charset=utf-8", `${error.message}\n`);
+    return;
+  }
+
+  const queryOptions = {
+    startAt: calendarQuery.startAt,
+    endAt: calendarQuery.endAt,
+    now: requestNow,
+    timeZone: CALENDAR_TIME_ZONE,
+    status: calendarQuery.status,
+  };
   const posts = isUserCalendar
-    ? store.listUserConfirmedPosts(route.userId)
-    : store.listGuildConfirmedPosts(route.serverId);
+    ? store.listUserConfirmedPosts(route.userId, queryOptions)
+    : store.listGuildConfirmedPosts(route.serverId, queryOptions);
   const downloadPrefix = isUserCalendar ? `u${route.userId}` : route.serverId;
   const contentDisposition = route.format === "ics" ? "attachment" : "inline";
   const commonHeaders = {
     "Cache-Control": "no-store",
     "Content-Disposition": `${contentDisposition}; filename="assembot-${downloadPrefix}.${route.format}"`,
     "X-Content-Type-Options": "nosniff",
+    "X-Assembot-Calendar-From": calendarQuery.startKey,
+    "X-Assembot-Calendar-To": calendarQuery.endKey,
+    "X-Assembot-Calendar-Status": calendarQuery.status,
   };
 
   if (route.format === "ics") {
@@ -174,6 +220,7 @@ export async function handleCalendarRequest(request, response, {
   const svg = buildCalendarSvg(posts, requestNow, {
     ...(isUserCalendar ? { userId: route.userId } : { serverId: route.serverId }),
     title: title || undefined,
+    range: calendarQuery,
   });
   if (route.format === "svg") {
     sendResponse(response, request.method, 200, "image/svg+xml; charset=utf-8", svg, commonHeaders);
@@ -181,6 +228,13 @@ export async function handleCalendarRequest(request, response, {
   }
 
   sendResponse(response, request.method, 200, "image/png", renderCalendarPng(svg), commonHeaders);
+}
+
+function readSingleQueryValue(searchParams, name) {
+  const values = searchParams.getAll(name);
+  if (values.length > 1) throw new RangeError(`${name} may be specified only once`);
+  const value = values[0]?.trim();
+  return value || null;
 }
 
 async function resolveCalendarTitle(route, resolveTitle, titleCache) {
