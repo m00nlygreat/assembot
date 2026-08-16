@@ -79,6 +79,33 @@ test("SVG는 활성·마감 모집을 아이콘과 막대 색상으로 구분한
   assert.notEqual(activeBarColor, closedBarColor);
 });
 
+test("날짜 칸은 전체 일정 수를 표시하고 활성 일정을 먼저 최대 3개 보여준다", () => {
+  const posts = [
+    { id: 1, status: "expired", confirmedStartAt: Date.parse("2026-08-12T18:00:00+09:00"), topic: "마감 이른" },
+    { id: 2, status: "active", confirmedStartAt: Date.parse("2026-08-12T20:00:00+09:00"), topic: "활성 늦은" },
+    { id: 3, status: "active", confirmedStartAt: Date.parse("2026-08-12T19:00:00+09:00"), topic: "활성 이른" },
+    { id: 4, status: "expired", confirmedStartAt: Date.parse("2026-08-12T21:00:00+09:00"), topic: "마감 늦은" },
+    { id: 5, status: "active", confirmedStartAt: Date.parse("2026-08-12T22:00:00+09:00"), topic: "활성 가장 늦은" },
+  ];
+  const model = buildCalendarModel(posts, NOW);
+  const day = model.days.find((item) => item.dateKey === "2026-08-12");
+  const svg = buildCalendarSvg(posts, NOW);
+  const visibleEventIds = [...svg.matchAll(/data-field="event" data-post-id="([^"]+)"/g)].map((match) => match[1]);
+
+  assert.deepEqual(day.events.map((event) => ({ id: event.id, status: event.status })), [
+    { id: 3, status: "active" },
+    { id: 2, status: "active" },
+    { id: 5, status: "active" },
+    { id: 1, status: "closed" },
+    { id: 4, status: "closed" },
+  ]);
+  assert.match(svg, /data-field="event-count" data-count="5"[^>]*>5개<\/text>/);
+  assert.deepEqual(visibleEventIds, ["3", "2", "5"]);
+  assert.equal((svg.match(/data-field="event"/g) || []).length, 3);
+  assert.equal(svg.includes("+2개 일정"), false);
+  assert.equal(svg.includes("overflow"), false);
+});
+
 test("SVG는 2배 크기의 PNG로 변환된다", () => {
   const svg = buildCalendarSvg([], NOW);
   const png = renderCalendarPng(svg);

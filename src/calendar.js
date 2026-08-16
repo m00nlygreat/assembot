@@ -23,6 +23,7 @@ const CELL_HEIGHT = (GRID_BOTTOM - (GRID_Y + HEADER_HEIGHT)) / 4;
 const EVENT_TOP = 62;
 const EVENT_CHIP_HEIGHT = 36;
 const EVENT_CHIP_GAP = 7;
+const MAX_VISIBLE_EVENTS = 3;
 const FONT_FAMILY = process.platform === "win32" ? "Malgun Gothic" : "Noto Sans CJK KR";
 const CALENDAR_FONT_FILES = [
   process.env.ASSEMBOT_FONT_PATH,
@@ -97,7 +98,9 @@ export function buildCalendarModel(posts = [], now = Date.now(), timeZone = CALE
   }
 
   for (const events of eventsByDate.values()) {
-    events.sort((left, right) => left.startAt - right.startAt || String(left.topic).localeCompare(String(right.topic)));
+    events.sort((left, right) => Number(right.active) - Number(left.active)
+      || left.startAt - right.startAt
+      || String(left.topic).localeCompare(String(right.topic)));
   }
 
   return {
@@ -141,30 +144,25 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
     const background = day.isToday ? "#101f31" : weekend ? "#0d1b2a" : "#0b1927";
     const dateColor = day.weekday === 0 ? "#ff6868" : day.weekday === 6 ? "#72aefe" : "#e7edf6";
     const clipId = `calendar-day-clip-${day.dateKey}`;
-    const visibleEvents = getVisibleEvents(day.events, y);
+    const visibleEvents = getVisibleEvents(day.events);
 
     parts.push(`<g id="calendar-day-${day.dateKey}" data-field="day" data-date="${day.dateKey}">`);
     parts.push(`<rect x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(CELL_WIDTH)}" height="${formatNumber(CELL_HEIGHT)}" fill="${background}"/>`);
     parts.push(`<clipPath id="${clipId}"><rect x="${formatNumber(x + 1)}" y="${formatNumber(y + 1)}" width="${formatNumber(CELL_WIDTH - 2)}" height="${formatNumber(CELL_HEIGHT - 2)}"/></clipPath>`);
     parts.push(`<text data-field="date" x="${formatNumber(x + 17)}" y="${formatNumber(y + 42)}" fill="${dateColor}" font-family="${FONT_FAMILY}" font-size="24" font-weight="600">${day.month}/${day.day}</text>`);
+    if (day.events.length > 0) {
+      parts.push(`<text data-field="event-count" data-count="${day.events.length}" x="${formatNumber(x + CELL_WIDTH - 17)}" y="${formatNumber(y + 42)}" text-anchor="end" fill="#9aafc5" font-family="${FONT_FAMILY}" font-size="18" font-weight="700">${day.events.length}개</text>`);
+    }
     parts.push(`<g data-field="events" clip-path="url(#${clipId})">`);
     for (const [eventIndex, event] of visibleEvents.entries()) {
       const eventY = y + EVENT_TOP + eventIndex * (EVENT_CHIP_HEIGHT + EVENT_CHIP_GAP);
-      const [fill, accent] = event.overflow
-        ? ["#27384c", "#90a4bd"]
-        : event.active ? EVENT_COLORS[colorIndex(event.id)] : CLOSED_EVENT_COLOR;
-      const label = event.overflow
-        ? `+${event.overflow}개 일정`
-        : `${event.time} ${event.topic}`;
-      const eventStatus = event.overflow ? "overflow" : event.status;
-      const eventIcon = event.overflow ? "" : event.icon;
-      parts.push(`<g data-field="event" data-post-id="${escapeXml(event.id ?? "")}" data-status="${eventStatus}" data-icon="${escapeXml(eventIcon)}">`);
+      const [fill, accent] = event.active ? EVENT_COLORS[colorIndex(event.id)] : CLOSED_EVENT_COLOR;
+      const label = `${event.time} ${event.topic}`;
+      parts.push(`<g data-field="event" data-post-id="${escapeXml(event.id ?? "")}" data-status="${event.status}" data-icon="${escapeXml(event.icon)}">`);
       parts.push(`<rect x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="${formatNumber(CELL_WIDTH - 30)}" height="${EVENT_CHIP_HEIGHT}" rx="6" fill="${fill}"/>`);
-      parts.push(`<rect data-field="event-bar" data-status="${eventStatus}" x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="7" height="${EVENT_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
-      if (!event.overflow) {
-        parts.push(`<text data-field="event-status-icon" x="${formatNumber(x + 31)}" y="${formatNumber(eventY + 24)}" fill="${accent}" font-family="${FONT_FAMILY}" font-size="18" font-weight="800">${escapeXml(eventIcon)}</text>`);
-      }
-      parts.push(`<text data-field="event-label" x="${formatNumber(x + (event.overflow ? 31 : 53))}" y="${formatNumber(eventY + 24)}" fill="#f4f7fb" font-family="${FONT_FAMILY}" font-size="16" font-weight="600">${escapeXml(truncateCalendarText(label, event.overflow ? 21 : 18))}</text>`);
+      parts.push(`<rect data-field="event-bar" data-status="${event.status}" x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="7" height="${EVENT_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
+      parts.push(`<text data-field="event-status-icon" x="${formatNumber(x + 31)}" y="${formatNumber(eventY + 24)}" fill="${accent}" font-family="${FONT_FAMILY}" font-size="18" font-weight="800">${escapeXml(event.icon)}</text>`);
+      parts.push(`<text data-field="event-label" x="${formatNumber(x + 53)}" y="${formatNumber(eventY + 24)}" fill="#f4f7fb" font-family="${FONT_FAMILY}" font-size="16" font-weight="600">${escapeXml(truncateCalendarText(label, 18))}</text>`);
       parts.push("</g>");
     }
     parts.push("</g>");
@@ -329,15 +327,8 @@ export function truncateCalendarText(value, maxGraphemes) {
   return `${segments.slice(0, maxGraphemes - 1).join("")}…`;
 }
 
-function getVisibleEvents(events, cellY) {
-  const maxVisible = Math.max(
-    1,
-    Math.floor((CELL_HEIGHT - EVENT_TOP - 16 + EVENT_CHIP_GAP) / (EVENT_CHIP_HEIGHT + EVENT_CHIP_GAP)),
-  );
-  if (events.length <= maxVisible) return events;
-  const visible = events.slice(0, maxVisible - 1);
-  visible.push({ overflow: events.length - visible.length, id: `overflow-${cellY}` });
-  return visible;
+function getVisibleEvents(events) {
+  return events.slice(0, MAX_VISIBLE_EVENTS);
 }
 
 function toTimestamp(value) {
