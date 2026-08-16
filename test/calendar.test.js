@@ -79,6 +79,21 @@ test("SVG는 활성·마감 모집을 아이콘과 막대 색상으로 구분한
   assert.notEqual(activeBarColor, closedBarColor);
 });
 
+test("SVG 텍스트는 한글 폰트 뒤에 이모지 폴백 글꼴을 지정한다", () => {
+  const svg = buildCalendarSvg([
+    {
+      id: 8,
+      status: "active",
+      confirmedStartAt: Date.parse("2026-08-11T20:00:00+09:00"),
+      topic: "🎮 한글 게임",
+    },
+  ], NOW);
+  const emojiFontFamily = process.platform === "win32" ? "Segoe UI Emoji" : "Noto Color Emoji";
+
+  assert.ok(svg.includes(emojiFontFamily));
+  assert.match(svg, /20:00 🎮 한글 게임/);
+});
+
 test("날짜 칸은 전체 일정 수를 표시하고 활성 일정을 먼저 최대 3개 보여준다", () => {
   const posts = [
     { id: 1, status: "expired", confirmedStartAt: Date.parse("2026-08-12T18:00:00+09:00"), topic: "마감 이른" },

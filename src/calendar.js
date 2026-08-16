@@ -24,10 +24,14 @@ const EVENT_TOP = 62;
 const EVENT_CHIP_HEIGHT = 36;
 const EVENT_CHIP_GAP = 7;
 const MAX_VISIBLE_EVENTS = 3;
-const FONT_FAMILY = process.platform === "win32" ? "Malgun Gothic" : "Noto Sans CJK KR";
+const DEFAULT_FONT_FAMILY = process.platform === "win32" ? "Malgun Gothic" : "Noto Sans CJK KR";
+const SVG_FONT_FAMILY = process.platform === "win32"
+  ? "Malgun Gothic, Segoe UI Emoji, sans-serif"
+  : "Noto Sans CJK KR, Noto Color Emoji, sans-serif";
 const CALENDAR_FONT_FILES = [
   process.env.ASSEMBOT_FONT_PATH,
   process.env.ASSEMBOT_BOLD_FONT_PATH,
+  process.env.ASSEMBOT_EMOJI_FONT_PATH,
   process.platform === "win32" ? "C:/Windows/Fonts/malgun.ttf" : null,
   process.platform === "win32" ? "C:/Windows/Fonts/malgunbd.ttf" : null,
   "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -123,8 +127,8 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
     `  <clipPath id="calendar-frame-clip"><rect x="${FRAME_X}" y="${FRAME_Y}" width="${FRAME_WIDTH}" height="${FRAME_HEIGHT}" rx="14"/></clipPath>`,
     "</defs>",
     `<rect width="${CALENDAR_WIDTH}" height="${CALENDAR_HEIGHT}" fill="#091421"/>`,
-    `<text data-field="title" x="36" y="55" fill="#f3f6fb" font-family="${FONT_FAMILY}" font-size="31" font-weight="800">${title}</text>`,
-    `<text data-field="range" x="1500" y="55" text-anchor="end" fill="#f3f6fb" font-family="${FONT_FAMILY}" font-size="24" font-weight="700">${rangeLabel}</text>`,
+    `<text data-field="title" x="36" y="55" fill="#f3f6fb" font-family="${SVG_FONT_FAMILY}" font-size="31" font-weight="800">${title}</text>`,
+    `<text data-field="range" x="1500" y="55" text-anchor="end" fill="#f3f6fb" font-family="${SVG_FONT_FAMILY}" font-size="24" font-weight="700">${rangeLabel}</text>`,
     `<rect x="${FRAME_X}" y="${FRAME_Y}" width="${FRAME_WIDTH}" height="${FRAME_HEIGHT}" rx="14" fill="#0b1a29" stroke="#415269" stroke-width="2"/>`,
     `<g clip-path="url(#calendar-frame-clip)">`,
     `<rect x="${GRID_X}" y="${GRID_Y}" width="${GRID_WIDTH}" height="${HEADER_HEIGHT}" fill="#1a2b43"/>`,
@@ -133,7 +137,7 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
   for (let weekday = 0; weekday < WEEKDAY_LABELS.length; weekday += 1) {
     const x = GRID_X + weekday * CELL_WIDTH + CELL_WIDTH / 2;
     const color = weekday === 0 ? "#ff6868" : weekday === 6 ? "#72aefe" : "#f3f6fb";
-    parts.push(`<text data-field="weekday" data-weekday="${weekday}" x="${formatNumber(x)}" y="${GRID_Y + 44}" text-anchor="middle" fill="${color}" font-family="${FONT_FAMILY}" font-size="30" font-weight="800">${WEEKDAY_LABELS[weekday]}</text>`);
+    parts.push(`<text data-field="weekday" data-weekday="${weekday}" x="${formatNumber(x)}" y="${GRID_Y + 44}" text-anchor="middle" fill="${color}" font-family="${SVG_FONT_FAMILY}" font-size="30" font-weight="800">${WEEKDAY_LABELS[weekday]}</text>`);
   }
 
   for (let index = 0; index < model.days.length; index += 1) {
@@ -149,9 +153,9 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
     parts.push(`<g id="calendar-day-${day.dateKey}" data-field="day" data-date="${day.dateKey}">`);
     parts.push(`<rect x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(CELL_WIDTH)}" height="${formatNumber(CELL_HEIGHT)}" fill="${background}"/>`);
     parts.push(`<clipPath id="${clipId}"><rect x="${formatNumber(x + 1)}" y="${formatNumber(y + 1)}" width="${formatNumber(CELL_WIDTH - 2)}" height="${formatNumber(CELL_HEIGHT - 2)}"/></clipPath>`);
-    parts.push(`<text data-field="date" x="${formatNumber(x + 17)}" y="${formatNumber(y + 42)}" fill="${dateColor}" font-family="${FONT_FAMILY}" font-size="24" font-weight="600">${day.month}/${day.day}</text>`);
+    parts.push(`<text data-field="date" x="${formatNumber(x + 17)}" y="${formatNumber(y + 42)}" fill="${dateColor}" font-family="${SVG_FONT_FAMILY}" font-size="24" font-weight="600">${day.month}/${day.day}</text>`);
     if (day.events.length > 0) {
-      parts.push(`<text data-field="event-count" data-count="${day.events.length}" x="${formatNumber(x + CELL_WIDTH - 17)}" y="${formatNumber(y + 42)}" text-anchor="end" fill="#9aafc5" font-family="${FONT_FAMILY}" font-size="18" font-weight="700">${day.events.length}개</text>`);
+      parts.push(`<text data-field="event-count" data-count="${day.events.length}" x="${formatNumber(x + CELL_WIDTH - 17)}" y="${formatNumber(y + 42)}" text-anchor="end" fill="#9aafc5" font-family="${SVG_FONT_FAMILY}" font-size="18" font-weight="700">${day.events.length}개</text>`);
     }
     parts.push(`<g data-field="events" clip-path="url(#${clipId})">`);
     for (const [eventIndex, event] of visibleEvents.entries()) {
@@ -161,8 +165,8 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
       parts.push(`<g data-field="event" data-post-id="${escapeXml(event.id ?? "")}" data-status="${event.status}" data-icon="${escapeXml(event.icon)}">`);
       parts.push(`<rect x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="${formatNumber(CELL_WIDTH - 30)}" height="${EVENT_CHIP_HEIGHT}" rx="6" fill="${fill}"/>`);
       parts.push(`<rect data-field="event-bar" data-status="${event.status}" x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="7" height="${EVENT_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
-      parts.push(`<text data-field="event-status-icon" x="${formatNumber(x + 31)}" y="${formatNumber(eventY + 24)}" fill="${accent}" font-family="${FONT_FAMILY}" font-size="18" font-weight="800">${escapeXml(event.icon)}</text>`);
-      parts.push(`<text data-field="event-label" x="${formatNumber(x + 53)}" y="${formatNumber(eventY + 24)}" fill="#f4f7fb" font-family="${FONT_FAMILY}" font-size="16" font-weight="600">${escapeXml(truncateCalendarText(label, 18))}</text>`);
+      parts.push(`<text data-field="event-status-icon" x="${formatNumber(x + 31)}" y="${formatNumber(eventY + 24)}" fill="${accent}" font-family="${SVG_FONT_FAMILY}" font-size="18" font-weight="800">${escapeXml(event.icon)}</text>`);
+      parts.push(`<text data-field="event-label" x="${formatNumber(x + 53)}" y="${formatNumber(eventY + 24)}" fill="#f4f7fb" font-family="${SVG_FONT_FAMILY}" font-size="16" font-weight="600">${escapeXml(truncateCalendarText(label, 18))}</text>`);
       parts.push("</g>");
     }
     parts.push("</g>");
@@ -192,7 +196,7 @@ export function renderCalendarPng(svg, scale = CALENDAR_PNG_SCALE) {
     font: {
       fontFiles: CALENDAR_FONT_FILES,
       loadSystemFonts: true,
-      defaultFontFamily: FONT_FAMILY,
+      defaultFontFamily: DEFAULT_FONT_FAMILY,
     },
     fitTo: { mode: "zoom", value: scale },
   });
