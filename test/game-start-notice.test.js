@@ -28,6 +28,15 @@ test("game start notice mentions only the current participants", () => {
   assert.match(messages[0].content, /<@101> <@202>/);
 });
 
+test("game start notice is omitted when there is only one unique participant", () => {
+  const now = Date.UTC(2026, 7, 16, 0, 0, 0);
+
+  assert.deepEqual(
+    buildGameStartNoticeMessages(now + 5 * 60_000, ["101", "101"], now),
+    [],
+  );
+});
+
 test("game start notice chunks large participant lists", () => {
   const now = Date.UTC(2026, 7, 16, 0, 0, 0);
   const userIds = Array.from({ length: GAME_START_NOTICE_MAX_USERS_PER_MESSAGE + 1 }, (_, index) => String(1000 + index));

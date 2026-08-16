@@ -16,6 +16,7 @@ export function buildGameStartNoticeMessages(startAt, userIds, now = Date.now())
       .map((userId) => String(userId).trim())
       .filter((userId) => /^\d+$/.test(userId)),
   )];
+  if (uniqueUserIds.length <= 1) return [];
 
   const messages = [];
   for (let index = 0; index < uniqueUserIds.length; index += GAME_START_NOTICE_MAX_USERS_PER_MESSAGE) {

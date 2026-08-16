@@ -1,0 +1,425 @@
+import { Resvg } from "@resvg/resvg-js";
+
+export const CALENDAR_TIME_ZONE = "Asia/Seoul";
+export const CALENDAR_START_OFFSET_DAYS = -7;
+export const CALENDAR_END_OFFSET_DAYS = 21;
+export const CALENDAR_DAY_COUNT = CALENDAR_END_OFFSET_DAYS - CALENDAR_START_OFFSET_DAYS;
+export const CALENDAR_PNG_SCALE = 2;
+
+const CALENDAR_WIDTH = 1_536;
+const CALENDAR_HEIGHT = 1_024;
+const FRAME_X = 24;
+const FRAME_Y = 108;
+const FRAME_WIDTH = 1_488;
+const FRAME_HEIGHT = 884;
+const GRID_X = 33;
+const GRID_Y = 115;
+const GRID_WIDTH = 1_470;
+const HEADER_HEIGHT = 66;
+const GRID_BOTTOM = 982;
+const CELL_WIDTH = GRID_WIDTH / 7;
+const CELL_HEIGHT = (GRID_BOTTOM - (GRID_Y + HEADER_HEIGHT)) / 4;
+const EVENT_TOP = 62;
+const EVENT_CHIP_HEIGHT = 36;
+const EVENT_CHIP_GAP = 7;
+const FONT_FAMILY = process.platform === "win32" ? "Malgun Gothic" : "Noto Sans CJK KR";
+const WEEKDAY_LABELS = ["일", "월", "화", "수", "목", "금", "토"];
+const CLOSED_EVENT_COLOR = ["#293548", "#9aa8b9"];
+const EVENT_COLORS = [
+  ["#1b4276", "#5ea1ff"],
+  ["#4e2b72", "#ba6cff"],
+  ["#356717", "#92dd2d"],
+  ["#8a5c08", "#ffb000"],
+  ["#155d67", "#42d5df"],
+  ["#7c2f4d", "#ff6f91"],
+];
+
+export function buildCalendarRange(now = Date.now(), timeZone = CALENDAR_TIME_ZONE) {
+  const todayKey = getLocalDateKey(now, timeZone);
+  const startKey = shiftDateKey(todayKey, CALENDAR_START_OFFSET_DAYS);
+  const endExclusiveKey = shiftDateKey(todayKey, CALENDAR_END_OFFSET_DAYS);
+  const days = Array.from({ length: CALENDAR_DAY_COUNT }, (_, index) => {
+    const dateKey = shiftDateKey(startKey, index);
+    const date = dateKeyToDate(dateKey);
+    return {
+      dateKey,
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+      day: date.getUTCDate(),
+      weekday: date.getUTCDay(),
+      isToday: dateKey === todayKey,
+    };
+  });
+
+  return { todayKey, startKey, endExclusiveKey, days };
+}
+
+export function buildCalendarModel(posts = [], now = Date.now(), timeZone = CALENDAR_TIME_ZONE) {
+  const range = buildCalendarRange(now, timeZone);
+  const nowTimestamp = toTimestamp(now);
+  const eventsByDate = new Map(range.days.map((day) => [day.dateKey, []]));
+
+  for (const post of posts) {
+    if (post?.confirmedStartAt == null || post.confirmedStartAt === "") continue;
+    const startAt = Number(post?.confirmedStartAt);
+    if (!Number.isFinite(startAt)) continue;
+
+    const dateKey = getLocalDateKey(startAt, timeZone);
+    const events = eventsByDate.get(dateKey);
+    if (!events) continue;
+
+    const active = isCalendarPostActive(post, nowTimestamp);
+    events.push({
+      id: post.id,
+      startAt,
+      endAt: post.confirmedEndAt == null || post.confirmedEndAt === ""
+        ? null
+        : Number.isFinite(Number(post.confirmedEndAt)) ? Number(post.confirmedEndAt) : null,
+      time: formatLocalTime(startAt, timeZone),
+      topic: normalizeCalendarText(post.topic, "모집"),
+      active,
+      status: active ? "active" : "closed",
+      icon: active ? "🤘" : "✔",
+    });
+  }
+
+  for (const events of eventsByDate.values()) {
+    events.sort((left, right) => left.startAt - right.startAt || String(left.topic).localeCompare(String(right.topic)));
+  }
+
+  return {
+    ...range,
+    days: range.days.map((day) => ({ ...day, events: eventsByDate.get(day.dateKey) })),
+  };
+}
+
+export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
+  const timeZone = options.timeZone || CALENDAR_TIME_ZONE;
+  const model = buildCalendarModel(posts, now, timeZone);
+  const title = escapeXml(normalizeCalendarText(options.title, "Assembot Calendar"));
+  const rangeLabel = escapeXml(formatRangeLabel(model.startKey, model.days.at(-1).dateKey));
+  const identity = options.userId
+    ? ` data-user-id="${escapeXml(options.userId)}"`
+    : options.serverId ? ` data-server-id="${escapeXml(options.serverId)}"` : "";
+  const parts = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${CALENDAR_WIDTH}" height="${CALENDAR_HEIGHT}" viewBox="0 0 ${CALENDAR_WIDTH} ${CALENDAR_HEIGHT}" role="img" aria-label="${title} ${rangeLabel}"${identity}>`,
+    "<defs>",
+    `  <clipPath id="calendar-frame-clip"><rect x="${FRAME_X}" y="${FRAME_Y}" width="${FRAME_WIDTH}" height="${FRAME_HEIGHT}" rx="14"/></clipPath>`,
+    "</defs>",
+    `<rect width="${CALENDAR_WIDTH}" height="${CALENDAR_HEIGHT}" fill="#091421"/>`,
+    `<text data-field="title" x="36" y="55" fill="#f3f6fb" font-family="${FONT_FAMILY}" font-size="31" font-weight="800">${title}</text>`,
+    `<text data-field="range" x="1500" y="55" text-anchor="end" fill="#f3f6fb" font-family="${FONT_FAMILY}" font-size="24" font-weight="700">${rangeLabel}</text>`,
+    `<rect x="${FRAME_X}" y="${FRAME_Y}" width="${FRAME_WIDTH}" height="${FRAME_HEIGHT}" rx="14" fill="#0b1a29" stroke="#415269" stroke-width="2"/>`,
+    `<g clip-path="url(#calendar-frame-clip)">`,
+    `<rect x="${GRID_X}" y="${GRID_Y}" width="${GRID_WIDTH}" height="${HEADER_HEIGHT}" fill="#1a2b43"/>`,
+  ];
+
+  for (let weekday = 0; weekday < WEEKDAY_LABELS.length; weekday += 1) {
+    const x = GRID_X + weekday * CELL_WIDTH + CELL_WIDTH / 2;
+    const color = weekday === 0 ? "#ff6868" : weekday === 6 ? "#72aefe" : "#f3f6fb";
+    parts.push(`<text data-field="weekday" data-weekday="${weekday}" x="${formatNumber(x)}" y="${GRID_Y + 44}" text-anchor="middle" fill="${color}" font-family="${FONT_FAMILY}" font-size="30" font-weight="800">${WEEKDAY_LABELS[weekday]}</text>`);
+  }
+
+  for (let index = 0; index < model.days.length; index += 1) {
+    const day = model.days[index];
+    const x = GRID_X + (index % 7) * CELL_WIDTH;
+    const y = GRID_Y + HEADER_HEIGHT + Math.floor(index / 7) * CELL_HEIGHT;
+    const weekend = day.weekday === 0 || day.weekday === 6;
+    const background = day.isToday ? "#101f31" : weekend ? "#0d1b2a" : "#0b1927";
+    const dateColor = day.weekday === 0 ? "#ff6868" : day.weekday === 6 ? "#72aefe" : "#e7edf6";
+    const clipId = `calendar-day-clip-${day.dateKey}`;
+    const visibleEvents = getVisibleEvents(day.events, y);
+
+    parts.push(`<g id="calendar-day-${day.dateKey}" data-field="day" data-date="${day.dateKey}">`);
+    parts.push(`<rect x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(CELL_WIDTH)}" height="${formatNumber(CELL_HEIGHT)}" fill="${background}"/>`);
+    parts.push(`<clipPath id="${clipId}"><rect x="${formatNumber(x + 1)}" y="${formatNumber(y + 1)}" width="${formatNumber(CELL_WIDTH - 2)}" height="${formatNumber(CELL_HEIGHT - 2)}"/></clipPath>`);
+    parts.push(`<text data-field="date" x="${formatNumber(x + 17)}" y="${formatNumber(y + 42)}" fill="${dateColor}" font-family="${FONT_FAMILY}" font-size="24" font-weight="600">${day.month}/${day.day}</text>`);
+    parts.push(`<g data-field="events" clip-path="url(#${clipId})">`);
+    for (const [eventIndex, event] of visibleEvents.entries()) {
+      const eventY = y + EVENT_TOP + eventIndex * (EVENT_CHIP_HEIGHT + EVENT_CHIP_GAP);
+      const [fill, accent] = event.overflow
+        ? ["#27384c", "#90a4bd"]
+        : event.active ? EVENT_COLORS[colorIndex(event.id)] : CLOSED_EVENT_COLOR;
+      const label = event.overflow
+        ? `+${event.overflow}개 일정`
+        : `${event.time} ${event.topic}`;
+      const eventStatus = event.overflow ? "overflow" : event.status;
+      const eventIcon = event.overflow ? "" : event.icon;
+      parts.push(`<g data-field="event" data-post-id="${escapeXml(event.id ?? "")}" data-status="${eventStatus}" data-icon="${escapeXml(eventIcon)}">`);
+      parts.push(`<rect x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="${formatNumber(CELL_WIDTH - 30)}" height="${EVENT_CHIP_HEIGHT}" rx="6" fill="${fill}"/>`);
+      parts.push(`<rect data-field="event-bar" data-status="${eventStatus}" x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="7" height="${EVENT_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
+      if (!event.overflow) {
+        parts.push(`<text data-field="event-status-icon" x="${formatNumber(x + 31)}" y="${formatNumber(eventY + 24)}" fill="${accent}" font-family="${FONT_FAMILY}" font-size="18" font-weight="800">${escapeXml(eventIcon)}</text>`);
+      }
+      parts.push(`<text data-field="event-label" x="${formatNumber(x + (event.overflow ? 31 : 53))}" y="${formatNumber(eventY + 24)}" fill="#f4f7fb" font-family="${FONT_FAMILY}" font-size="16" font-weight="600">${escapeXml(truncateCalendarText(label, event.overflow ? 21 : 18))}</text>`);
+      parts.push("</g>");
+    }
+    parts.push("</g>");
+    if (day.isToday) {
+      parts.push(`<rect data-field="today" x="${formatNumber(x + 1)}" y="${formatNumber(y + 1)}" width="${formatNumber(CELL_WIDTH - 2)}" height="${formatNumber(CELL_HEIGHT - 2)}" fill="none" stroke="#ff625e" stroke-width="2"/>`);
+    }
+    parts.push("</g>");
+  }
+
+  for (let column = 0; column <= 7; column += 1) {
+    const x = GRID_X + column * CELL_WIDTH;
+    parts.push(`<line x1="${formatNumber(x)}" y1="${GRID_Y}" x2="${formatNumber(x)}" y2="${GRID_BOTTOM}" stroke="#2b3c50" stroke-width="1"/>`);
+  }
+  for (let row = 0; row <= 4; row += 1) {
+    const y = GRID_Y + HEADER_HEIGHT + row * CELL_HEIGHT;
+    parts.push(`<line x1="${GRID_X}" y1="${formatNumber(y)}" x2="${formatNumber(GRID_X + GRID_WIDTH)}" y2="${formatNumber(y)}" stroke="#2b3c50" stroke-width="1"/>`);
+  }
+  parts.push("</g>");
+  parts.push("</svg>");
+  return parts.join("");
+}
+
+export function renderCalendarPng(svg, scale = CALENDAR_PNG_SCALE) {
+  if (typeof svg !== "string" || !svg.trim()) throw new Error("Calendar SVG is required");
+  if (!Number.isFinite(scale) || scale <= 0) throw new Error("Invalid calendar PNG scale");
+  const renderer = new Resvg(svg, {
+    font: {
+      loadSystemFonts: true,
+      defaultFontFamily: FONT_FAMILY,
+    },
+    fitTo: { mode: "zoom", value: scale },
+  });
+  return Buffer.from(renderer.render().asPng());
+}
+
+export function escapeXml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+export function escapeIcsText(value) {
+  return String(value ?? "")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
+    .replace(/\\/g, "\\\\")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,")
+    .replace(/\r\n|\r|\n/g, "\\n");
+}
+
+export function buildIcsCalendar(posts = [], options = {}) {
+  const isUserCalendar = options.userId != null;
+  const ownerId = String(options.userId ?? options.serverId ?? options.guildId ?? "");
+  const ownerType = isUserCalendar ? "user" : "server";
+  const ownerProperty = isUserCalendar ? "X-ASSEMBOT-USER-ID" : "X-ASSEMBOT-SERVER-ID";
+  const now = options.now ?? Date.now();
+  const timeZone = options.timeZone || CALENDAR_TIME_ZONE;
+  const scheduledPosts = posts
+    .filter((post) => post?.confirmedStartAt != null && post.confirmedStartAt !== "")
+    .filter((post) => Number.isFinite(Number(post?.confirmedStartAt)))
+    .sort((left, right) => Number(left.confirmedStartAt) - Number(right.confirmedStartAt) || Number(left.id) - Number(right.id));
+
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Assembot//Calendar//KO",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    "X-WR-CALNAME:Assembot Calendar",
+    `X-WR-TIMEZONE:${timeZone}`,
+    "BEGIN:VTIMEZONE",
+    `TZID:${timeZone}`,
+    `X-LIC-LOCATION:${timeZone}`,
+    "BEGIN:STANDARD",
+    "TZOFFSETFROM:+0900",
+    "TZOFFSETTO:+0900",
+    "TZNAME:KST",
+    "DTSTART:19700101T000000",
+    "END:STANDARD",
+    "END:VTIMEZONE",
+  ];
+
+  for (const post of scheduledPosts) {
+    const startAt = Number(post.confirmedStartAt);
+    const endAt = Number(post.confirmedEndAt);
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:assembot-${ownerType}-${ownerId}-${post.id}@calendar`,
+      `DTSTAMP:${formatIcsUtcTimestamp(now)}`,
+      `DTSTART;TZID=${timeZone}:${formatIcsLocalTimestamp(startAt, timeZone)}`,
+    );
+    if (Number.isFinite(endAt) && endAt > startAt) {
+      lines.push(`DTEND;TZID=${timeZone}:${formatIcsLocalTimestamp(endAt, timeZone)}`);
+    }
+    lines.push(
+      `SUMMARY:${escapeIcsText(post.topic || "모집")}`,
+      `DESCRIPTION:${escapeIcsText(post.eventTime || "")}`,
+      `${ownerProperty}:${ownerId}`,
+      `X-ASSEMBOT-POST-ID:${post.id}`,
+      `X-ASSEMBOT-STATUS:${escapeIcsText(post.status || "active")}`,
+      "END:VEVENT",
+    );
+  }
+  lines.push("END:VCALENDAR");
+  return lines.flatMap(foldIcsLine).join("\r\n") + "\r\n";
+}
+
+export function formatIcsLocalTimestamp(timestamp, timeZone = CALENDAR_TIME_ZONE) {
+  const parts = getDateTimeParts(timestamp, timeZone);
+  return `${parts.year}${parts.month}${parts.day}T${parts.hour}${parts.minute}${parts.second}`;
+}
+
+export function formatIcsUtcTimestamp(timestamp) {
+  const date = toValidDate(timestamp);
+  return [
+    date.getUTCFullYear(),
+    pad(date.getUTCMonth() + 1),
+    pad(date.getUTCDate()),
+    "T",
+    pad(date.getUTCHours()),
+    pad(date.getUTCMinutes()),
+    pad(date.getUTCSeconds()),
+    "Z",
+  ].join("");
+}
+
+export function formatLocalTime(timestamp, timeZone = CALENDAR_TIME_ZONE) {
+  const parts = getDateTimeParts(timestamp, timeZone);
+  return `${parts.hour}:${parts.minute}`;
+}
+
+export function getLocalDateKey(timestamp, timeZone = CALENDAR_TIME_ZONE) {
+  const parts = getDateTimeParts(timestamp, timeZone);
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+export function isCalendarPostActive(post, now = Date.now()) {
+  if (post?.status != null && post.status !== "active") return false;
+
+  const expiresAt = Number(post.expiresAt);
+  return !(post.expiryEnabled && Number.isFinite(expiresAt) && expiresAt <= toTimestamp(now));
+}
+
+export function normalizeCalendarText(value, fallback = "") {
+  const normalized = String(value ?? fallback)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return normalized || fallback;
+}
+
+export function truncateCalendarText(value, maxGraphemes) {
+  const text = normalizeCalendarText(value);
+  if (maxGraphemes <= 0) return "";
+  const segments = splitGraphemes(text);
+  if (segments.length <= maxGraphemes) return text;
+  if (maxGraphemes === 1) return "…";
+  return `${segments.slice(0, maxGraphemes - 1).join("")}…`;
+}
+
+function getVisibleEvents(events, cellY) {
+  const maxVisible = Math.max(
+    1,
+    Math.floor((CELL_HEIGHT - EVENT_TOP - 16 + EVENT_CHIP_GAP) / (EVENT_CHIP_HEIGHT + EVENT_CHIP_GAP)),
+  );
+  if (events.length <= maxVisible) return events;
+  const visible = events.slice(0, maxVisible - 1);
+  visible.push({ overflow: events.length - visible.length, id: `overflow-${cellY}` });
+  return visible;
+}
+
+function toTimestamp(value) {
+  return toValidDate(value).getTime();
+}
+
+function colorIndex(id) {
+  const text = String(id ?? "");
+  let hash = 0;
+  for (const character of text) hash = (hash * 31 + character.codePointAt(0)) | 0;
+  return Math.abs(hash) % EVENT_COLORS.length;
+}
+
+function formatRangeLabel(startKey, endKey) {
+  const start = dateKeyToDate(startKey);
+  const end = dateKeyToDate(endKey);
+  const startLabel = `${start.getUTCFullYear()}. ${start.getUTCMonth() + 1}. ${start.getUTCDate()}.`;
+  const endLabel = start.getUTCFullYear() === end.getUTCFullYear()
+    ? `${end.getUTCMonth() + 1}. ${end.getUTCDate()}.`
+    : `${end.getUTCFullYear()}. ${end.getUTCMonth() + 1}. ${end.getUTCDate()}.`;
+  return `${startLabel} — ${endLabel}`;
+}
+
+function getDateTimeParts(timestamp, timeZone) {
+  const date = toValidDate(timestamp);
+  const formatter = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const values = Object.fromEntries(formatter.formatToParts(date).map((part) => [part.type, part.value]));
+  return {
+    year: values.year,
+    month: values.month,
+    day: values.day,
+    hour: values.hour,
+    minute: values.minute,
+    second: values.second,
+  };
+}
+
+function shiftDateKey(dateKey, days) {
+  const date = dateKeyToDate(dateKey);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function dateKeyToDate(dateKey) {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (!Number.isFinite(date.getTime())) throw new Error(`Invalid date key: ${dateKey}`);
+  return date;
+}
+
+function toValidDate(value) {
+  const date = value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  if (!Number.isFinite(date.getTime())) throw new Error("Invalid date");
+  return date;
+}
+
+function splitGraphemes(value) {
+  if (typeof Intl.Segmenter === "function") {
+    return [...new Intl.Segmenter("ko", { granularity: "grapheme" }).segment(value)].map((item) => item.segment);
+  }
+  return Array.from(value);
+}
+
+function foldIcsLine(line) {
+  const result = [];
+  let current = "";
+  let byteLength = 0;
+  for (const character of String(line)) {
+    const characterLength = Buffer.byteLength(character, "utf8");
+    const limit = current ? 74 : 75;
+    if (current && byteLength + characterLength > limit) {
+      result.push(current);
+      current = ` ${character}`;
+      byteLength = 1 + characterLength;
+      continue;
+    }
+    current += character;
+    byteLength += characterLength;
+  }
+  result.push(current);
+  return result;
+}
+
+function formatNumber(value) {
+  return Number(value.toFixed(2)).toString();
+}
+
+function pad(value) {
+  return String(value).padStart(2, "0");
+}

@@ -125,6 +125,10 @@ export class Store {
         WHERE thread_info_message_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_party_posts_sync
         ON party_posts(status, sync_retry_at, content_revision, image_revision, thread_info_revision);
+      CREATE INDEX IF NOT EXISTS idx_party_posts_calendar
+        ON party_posts(guild_id, status, confirmed_start_at);
+      CREATE INDEX IF NOT EXISTS idx_participants_user
+        ON participants(user_id, post_id);
     `);
   }
 
@@ -616,6 +620,53 @@ export class Store {
     return this.db
       .prepare("SELECT * FROM party_posts WHERE status = 'active'")
       .all()
+      .map(normalizePost);
+  }
+
+  listActiveConfirmedPosts(guildId, now = this.now()) {
+    return this.db
+      .prepare(`
+        SELECT * FROM party_posts
+        WHERE guild_id = ?
+          AND status = 'active'
+          AND confirmed_start_at IS NOT NULL
+          AND (expiry_enabled = 0 OR expires_at > ?)
+        ORDER BY confirmed_start_at ASC, id ASC
+      `)
+      .all(guildId, now)
+      .map(normalizePost);
+  }
+
+  listGuildConfirmedPosts(guildId) {
+    return this.db
+      .prepare(`
+        SELECT * FROM party_posts
+        WHERE guild_id = ?
+          AND confirmed_start_at IS NOT NULL
+        ORDER BY confirmed_start_at ASC, id ASC
+      `)
+      .all(guildId)
+      .map(normalizePost);
+  }
+
+  listUserConfirmedPosts(userId) {
+    return this.db
+      .prepare(`
+        SELECT party_posts.*
+        FROM party_posts
+        WHERE party_posts.confirmed_start_at IS NOT NULL
+          AND (
+            party_posts.author_id = ?
+            OR EXISTS (
+              SELECT 1
+              FROM participants
+              WHERE participants.post_id = party_posts.id
+                AND participants.user_id = ?
+            )
+          )
+        ORDER BY party_posts.confirmed_start_at ASC, party_posts.id ASC
+      `)
+      .all(userId, userId)
       .map(normalizePost);
   }
 

@@ -171,6 +171,128 @@ test("주기 확인 대상은 유지기한 사용 서버의 활성 모집으로 
   assert.equal(store.getPartyPost(disabledPostId).status, "active");
 }));
 
+test("유저 캘린더 조회는 작성·참가한 활성 및 마감 모집을 반환한다", () => withStore((store) => {
+  const now = Date.parse("2026-08-16T12:00:00+09:00");
+  const userId = "123456789012345678";
+  const joinedActiveId = store.createPartyPost({
+    guildId: "guild-a",
+    channelId: "channel",
+    authorId: "author",
+    topic: "참가 중",
+    capacity: 4,
+    eventTime: "토요일",
+    confirmedStartAt: Date.parse("2026-08-22T20:00:00+09:00"),
+    expiresAt: now + 60_000,
+    expiryEnabled: true,
+  });
+  store.addParticipant(joinedActiveId, userId);
+
+  store.createPartyPost({
+    guildId: "guild-a",
+    channelId: "channel",
+    authorId: "author",
+    topic: "확정 없음",
+    capacity: 4,
+    eventTime: "미정",
+    expiresAt: now + 60_000,
+    expiryEnabled: true,
+  });
+
+  const joinedClosedId = store.createPartyPost({
+    guildId: "guild-b",
+    channelId: "channel",
+    authorId: "author",
+    topic: "마감됨",
+    capacity: 4,
+    eventTime: "오늘",
+    confirmedStartAt: Date.parse("2026-08-23T20:00:00+09:00"),
+    expiresAt: now + 60_000,
+    expiryEnabled: true,
+  });
+  store.addParticipant(joinedClosedId, userId);
+  store.markPostStatus(joinedClosedId, "expired");
+
+  const authoredId = store.createPartyPost({
+    guildId: "guild-c",
+    channelId: "channel",
+    authorId: userId,
+    topic: "작성한 모집",
+    capacity: 4,
+    eventTime: "오늘",
+    confirmedStartAt: Date.parse("2026-08-24T20:00:00+09:00"),
+    expiresAt: now + 60_000,
+    expiryEnabled: true,
+  });
+  store.createPartyPost({
+    guildId: "guild-d",
+    channelId: "channel",
+    authorId: "other-user",
+    topic: "참가하지 않은 모집",
+    capacity: 4,
+    eventTime: "오늘",
+    confirmedStartAt: Date.parse("2026-08-25T20:00:00+09:00"),
+    expiresAt: now + 60_000,
+    expiryEnabled: true,
+  });
+
+  assert.deepEqual(
+    store.listUserConfirmedPosts(userId).map((post) => post.id),
+    [joinedActiveId, joinedClosedId, authoredId],
+  );
+}));
+
+test("서버 캘린더 조회는 해당 서버의 활성 및 마감 확정 모집을 반환한다", () => withStore((store) => {
+  const activeId = store.createPartyPost({
+    guildId: "calendar-guild",
+    channelId: "channel",
+    authorId: "author",
+    topic: "활성 일정",
+    capacity: 4,
+    eventTime: "오늘",
+    confirmedStartAt: Date.parse("2026-08-22T20:00:00+09:00"),
+    expiresAt: Date.now() + 60_000,
+    expiryEnabled: true,
+  });
+  const closedId = store.createPartyPost({
+    guildId: "calendar-guild",
+    channelId: "channel",
+    authorId: "author",
+    topic: "마감 일정",
+    capacity: 4,
+    eventTime: "내일",
+    confirmedStartAt: Date.parse("2026-08-23T20:00:00+09:00"),
+    expiresAt: Date.now() + 60_000,
+    expiryEnabled: true,
+  });
+  store.markPostStatus(closedId, "expired");
+  store.createPartyPost({
+    guildId: "other-guild",
+    channelId: "channel",
+    authorId: "author",
+    topic: "다른 서버",
+    capacity: 4,
+    eventTime: "모름",
+    confirmedStartAt: Date.parse("2026-08-24T20:00:00+09:00"),
+    expiresAt: Date.now() + 60_000,
+    expiryEnabled: true,
+  });
+  store.createPartyPost({
+    guildId: "calendar-guild",
+    channelId: "channel",
+    authorId: "author",
+    topic: "확정 없음",
+    capacity: 4,
+    eventTime: "미정",
+    expiresAt: Date.now() + 60_000,
+    expiryEnabled: true,
+  });
+
+  assert.deepEqual(
+    store.listGuildConfirmedPosts("calendar-guild").map((post) => post.id),
+    [activeId, closedId],
+  );
+}));
+
 test("비활동 자동 마감 대상은 유지기한 없는 활성 모집으로 제한한다", () => withStore((store) => {
   const noExpiryPostId = store.createPartyPost({
     guildId: "guild",

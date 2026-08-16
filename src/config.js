@@ -1,6 +1,8 @@
 import "dotenv/config";
 import path from "node:path";
 
+export const DEFAULT_HTTP_PORT = 3_000;
+
 export function loadConfig() {
   const token = process.env.DISCORD_TOKEN;
   const clientId = process.env.DISCORD_CLIENT_ID;
@@ -10,6 +12,7 @@ export function loadConfig() {
     clientId,
     geminiApiKey: process.env.GEMINI_API_KEY,
     databasePath: path.resolve(process.env.DATABASE_PATH || "./data/assembot.sqlite"),
+    httpPort: parseHttpPort(process.env.HTTP_PORT),
   };
 }
 
@@ -21,4 +24,15 @@ export function requireRuntimeConfig(config) {
   if (missing.length > 0) {
     throw new Error(`Missing required environment variables: ${missing.join(", ")}`);
   }
+
+  if (config.httpPort !== undefined
+    && (!Number.isInteger(config.httpPort) || config.httpPort < 0 || config.httpPort > 65_535)) {
+    throw new Error("HTTP_PORT must be an integer between 0 and 65535");
+  }
+}
+
+function parseHttpPort(value) {
+  if (value == null || value === "") return DEFAULT_HTTP_PORT;
+  const port = Number(value);
+  return Number.isInteger(port) && port >= 0 && port <= 65_535 ? port : Number.NaN;
 }

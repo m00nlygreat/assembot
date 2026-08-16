@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createCalendarServer } from "../src/calendar-server.js";
+
+const USER_ID = "123456789012345678";
+const SERVER_ID = "1274743850191290542";
+const NOW = Date.parse("2026-08-16T12:00:00+09:00");
+
+async function withServer(posts, callback, resolveTitle = null) {
+  const store = {
+    listUserConfirmedPosts(userId) {
+      assert.equal(userId, USER_ID);
+      return posts;
+    },
+    listGuildConfirmedPosts(serverId) {
+      assert.equal(serverId, SERVER_ID);
+      return posts;
+    },
+  };
+  const calendarServer = createCalendarServer({
+    store,
+    port: 0,
+    host: "127.0.0.1",
+    now: () => NOW,
+    resolveTitle,
+  });
+  const address = await calendarServer.start();
+  try {
+    await callback(`http://127.0.0.1:${address.port}`);
+  } finally {
+    await calendarServer.close();
+  }
+}
+
+test("HTTP 서버는 사용자 SVG와 다운로드 헤더를 제공한다", async () => {
+  await withServer([
+    {
+      id: 1,
+      status: "active",
+      confirmedStartAt: Date.parse("2026-08-11T20:00:00+09:00"),
+      topic: "레이드",
+    },
+  ], async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/cal/u${USER_ID}.svg`);
+    const body = await response.text();
+
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type"), /^image\/svg\+xml/);
+    assert.equal(response.headers.get("content-disposition"), `attachment; filename="assembot-u${USER_ID}.svg"`);
+    assert.match(body, /data-user-id="123456789012345678"/);
+    assert.match(body, /data-field="event"[^>]*data-status="active"/);
+  });
+});
+
+test("캘린더 상단 레이블은 사용자명 resolver 결과를 사용한다", async () => {
+  let resolveCount = 0;
+  await withServer([], async (baseUrl) => {
+    const firstResponse = await fetch(`${baseUrl}/cal/u${USER_ID}.svg`);
+    const firstBody = await firstResponse.text();
+    const secondResponse = await fetch(`${baseUrl}/cal/u${USER_ID}.svg`);
+    const secondBody = await secondResponse.text();
+
+    assert.match(firstBody, /data-field="title"[^>]*>Moon&apos;s Playground</);
+    assert.match(secondBody, /data-field="title"[^>]*>Moon&apos;s Playground</);
+    assert.equal(resolveCount, 1);
+  }, async ({ scope, userId }) => {
+    assert.equal(scope, "user");
+    assert.equal(userId, USER_ID);
+    resolveCount += 1;
+    return "Moon's Playground";
+  });
+});
+
+test("HTTP 서버는 기존 서버 SVG 경로와 서버명 레이블을 제공한다", async () => {
+  await withServer([
+    {
+      id: 7,
+      status: "expired",
+      confirmedStartAt: Date.parse("2026-08-13T20:00:00+09:00"),
+      topic: "마감 게임",
+    },
+  ], async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/cal/${SERVER_ID}.svg`);
+    const body = await response.text();
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-disposition"), `attachment; filename="assembot-${SERVER_ID}.svg"`);
+    assert.match(body, /data-server-id="1274743850191290542"/);
+    assert.match(body, /data-field="title"[^>]*>Assembot Guild</);
+    assert.match(body, /data-field="event"[^>]*data-status="closed"[^>]*data-icon="✔"/);
+  }, async ({ scope, serverId }) => {
+    assert.equal(scope, "server");
+    assert.equal(serverId, SERVER_ID);
+    return "Assembot Guild";
+  });
+});
+
+test("HTTP 서버는 PNG와 실시간 ICS를 제공한다", async () => {
+  let posts = [];
+  await withServer(posts, async (baseUrl) => {
+    const emptyIcs = await (await fetch(`${baseUrl}/cal/u${USER_ID}.ics`)).text();
+    assert.equal((emptyIcs.match(/BEGIN:VEVENT/g) || []).length, 0);
+
+    posts.push({
+      id: 2,
+      status: "active",
+      confirmedStartAt: Date.parse("2026-08-22T20:00:00+09:00"),
+      topic: "보드게임",
+    });
+    const icsResponse = await fetch(`${baseUrl}/cal/u${USER_ID}.ics`);
+    const ics = await icsResponse.text();
+    assert.equal(icsResponse.status, 200);
+    assert.match(icsResponse.headers.get("content-type"), /^text\/calendar/);
+    assert.match(ics, /SUMMARY:보드게임/);
+
+    const pngResponse = await fetch(`${baseUrl}/cal/u${USER_ID}.png`);
+    const png = Buffer.from(await pngResponse.arrayBuffer());
+    assert.equal(pngResponse.status, 200);
+    assert.equal(pngResponse.headers.get("content-type"), "image/png");
+    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.equal(png.readUInt32BE(16), 3_072);
+    assert.equal(png.readUInt32BE(20), 2_048);
+  });
+});
+
+test("HTTP 서버는 잘못된 사용자 ID와 경로를 구분해 거절한다", async () => {
+  await withServer([], async (baseUrl) => {
+    const invalidId = await fetch(`${baseUrl}/cal/unot-a-user.svg`);
+    assert.equal(invalidId.status, 400);
+
+    const invalidServerId = await fetch(`${baseUrl}/cal/not-a-server.svg`);
+    assert.equal(invalidServerId.status, 400);
+
+    const invalidPath = await fetch(`${baseUrl}/cal/legacy/${SERVER_ID}.svg`);
+    assert.equal(invalidPath.status, 404);
+
+    const unsupportedMethod = await fetch(`${baseUrl}/cal/u${USER_ID}.svg`, { method: "POST" });
+    assert.equal(unsupportedMethod.status, 405);
+    assert.equal(unsupportedMethod.headers.get("allow"), "GET, HEAD");
+  });
+});

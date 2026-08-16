@@ -37,6 +37,7 @@ import {
   validateScheduleCommand,
 } from "./schedule-command.js";
 import { buildPartyPostContent } from "./party-message.js";
+import { createCalendarServer } from "./calendar-server.js";
 import {
   buildCreateSetupComponents,
   buildCreateModal,
@@ -56,6 +57,20 @@ const store = new Store(config.databasePath);
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
   partials: [Partials.Channel, Partials.Message],
+});
+const calendarServer = createCalendarServer({
+  store,
+  port: config.httpPort,
+  resolveTitle: async ({ scope, userId, serverId }) => {
+    if (scope === "server") {
+      const guild = client.guilds.cache.get(serverId)
+        || await client.guilds.fetch(serverId).catch(() => null);
+      return guild?.name || null;
+    }
+
+    const user = await client.users.fetch(userId).catch(() => null);
+    return user?.globalName || user?.username || null;
+  },
 });
 const createDrafts = new Map();
 const presentationQueues = new Map();
@@ -1653,6 +1668,12 @@ async function shutdown(signal) {
     }
 
     try {
+      await calendarServer.close();
+    } catch (error) {
+      console.error("http_shutdown_failed", error);
+    }
+
+    try {
       client.destroy();
     } catch (error) {
       console.error("discord_shutdown_failed", error);
@@ -1669,4 +1690,13 @@ async function shutdown(signal) {
   return shutdownPromise;
 }
 
-await client.login(config.token);
+try {
+  const address = await calendarServer.start();
+  const port = typeof address === "object" && address ? address.port : config.httpPort;
+  console.log(`Calendar server listening on port ${port}.`);
+  await client.login(config.token);
+} catch (error) {
+  console.error("startup_failed", error);
+  await shutdown("startup_failed");
+  throw error;
+}

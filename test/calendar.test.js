@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildCalendarModel,
+  buildCalendarRange,
+  buildCalendarSvg,
+  buildIcsCalendar,
+  escapeIcsText,
+  escapeXml,
+  renderCalendarPng,
+} from "../src/calendar.js";
+
+const USER_ID = "123456789012345678";
+const NOW = Date.parse("2026-08-16T12:00:00+09:00");
+
+test("캘린더는 서울 날짜 기준으로 오늘-7일부터 28일을 연속 표시한다", () => {
+  const range = buildCalendarRange(NOW);
+
+  assert.equal(range.todayKey, "2026-08-16");
+  assert.equal(range.startKey, "2026-08-09");
+  assert.equal(range.endExclusiveKey, "2026-09-06");
+  assert.equal(range.days.length, 28);
+  assert.equal(range.days[0].dateKey, "2026-08-09");
+  assert.equal(range.days.at(-1).dateKey, "2026-09-05");
+  assert.equal(range.days.find((day) => day.isToday).dateKey, "2026-08-16");
+  assert.deepEqual(range.days.slice(0, 7).map((day) => day.weekday), [0, 1, 2, 3, 4, 5, 6]);
+});
+
+test("캘린더 날짜 계산은 연도 경계를 넘는다", () => {
+  const range = buildCalendarRange(Date.parse("2026-12-31T23:30:00+09:00"));
+
+  assert.equal(range.startKey, "2026-12-24");
+  assert.equal(range.days.at(-1).dateKey, "2027-01-20");
+  assert.equal(range.days.filter((day) => day.year === 2027).length, 20);
+});
+
+test("일정의 날짜와 시각은 UTC 저장값을 서울 현지 날짜·시각으로 변환한다", () => {
+  const model = buildCalendarModel([
+    {
+      id: 9,
+      confirmedStartAt: Date.parse("2026-08-31T15:00:00Z"),
+      topic: "월 경계",
+    },
+  ], NOW);
+  const day = model.days.find((item) => item.dateKey === "2026-09-01");
+
+  assert.deepEqual(day.events.map((event) => ({ time: event.time, topic: event.topic })), [
+    { time: "00:00", topic: "월 경계" },
+  ]);
+});
+
+test("SVG는 활성·마감 모집을 아이콘과 막대 색상으로 구분한다", () => {
+  const svg = buildCalendarSvg([
+    {
+      id: 1,
+      status: "active",
+      confirmedStartAt: Date.parse("2026-08-11T20:00:00+09:00"),
+      topic: "A&B <레이드>",
+    },
+    {
+      id: 2,
+      status: "expired",
+      confirmedStartAt: Date.parse("2026-08-12T20:00:00+09:00"),
+      topic: "마감 레이드",
+    },
+  ], NOW, { userId: USER_ID });
+
+  assert.equal((svg.match(/data-field="day"/g) || []).length, 28);
+  assert.match(svg, /data-user-id="123456789012345678"/);
+  assert.match(svg, /data-date="2026-08-11"/);
+  assert.match(svg, /20:00 A&amp;B &lt;레이드&gt;/);
+  assert.equal(svg.includes("20:00 A&B <레이드>"), false);
+  assert.match(svg, /data-field="event"[^>]*data-status="active"[^>]*data-icon="🤘"/);
+  assert.match(svg, /data-field="event"[^>]*data-status="closed"[^>]*data-icon="✔"/);
+  const activeBarColor = svg.match(/data-field="event-bar" data-status="active"[^>]*fill="([^"]+)"/)?.[1];
+  const closedBarColor = svg.match(/data-field="event-bar" data-status="closed"[^>]*fill="([^"]+)"/)?.[1];
+  assert.ok(activeBarColor);
+  assert.ok(closedBarColor);
+  assert.notEqual(activeBarColor, closedBarColor);
+});
+
+test("SVG는 2배 크기의 PNG로 변환된다", () => {
+  const svg = buildCalendarSvg([], NOW);
+  const png = renderCalendarPng(svg);
+
+  assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.equal(png.readUInt32BE(16), 3_072);
+  assert.equal(png.readUInt32BE(20), 2_048);
+  assert.ok(png.length > 1_000);
+});
+
+test("ICS는 활성·마감 확정 일정마다 VEVENT를 만들고 KST와 특수문자를 보존한다", () => {
+  const ics = buildIcsCalendar([
+    {
+      id: 1,
+      status: "active",
+      confirmedStartAt: Date.parse("2026-08-22T20:00:00+09:00"),
+      confirmedEndAt: Date.parse("2026-08-22T21:30:00+09:00"),
+      topic: "레이드, A; B\\C",
+      eventTime: "토요일\n저녁",
+    },
+    {
+      id: 2,
+      status: "expired",
+      confirmedStartAt: Date.parse("2026-08-23T20:00:00+09:00"),
+      topic: "제외",
+    },
+    {
+      id: 4,
+      status: "active",
+      confirmedStartAt: null,
+      topic: "확정 없음",
+    },
+  ], { userId: USER_ID, now: NOW });
+
+  assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 2);
+  assert.match(ics, /DTSTART;TZID=Asia\/Seoul:20260822T200000/);
+  assert.match(ics, /DTEND;TZID=Asia\/Seoul:20260822T213000/);
+  assert.ok(ics.includes("SUMMARY:레이드\\, A\\; B\\\\C"));
+  assert.ok(ics.includes("DESCRIPTION:토요일\\n저녁"));
+  assert.match(ics, /SUMMARY:제외/);
+  assert.match(ics, /X-ASSEMBOT-STATUS:expired/);
+  assert.match(ics, /DTSTAMP:20260816T030000Z/);
+  assert.match(ics, /\r\nEND:VCALENDAR\r\n$/);
+});
+
+test("ICS 긴 줄은 UTF-8 75바이트 이하로 접고 XML·ICS 이스케이프 함수는 독립 동작한다", () => {
+  const ics = buildIcsCalendar([
+    {
+      id: 3,
+      status: "active",
+      confirmedStartAt: Date.parse("2026-08-25T20:00:00+09:00"),
+      topic: "긴 주제 ".repeat(40),
+    },
+  ], { userId: USER_ID, now: NOW });
+
+  for (const line of ics.split("\r\n")) {
+    assert.ok(Buffer.byteLength(line, "utf8") <= 75, `line is too long: ${line}`);
+  }
+  assert.equal(escapeXml(`a&<>'"`), "a&amp;&lt;&gt;&apos;&quot;");
+  assert.equal(escapeIcsText("a,b;c\\d\ne"), "a\\,b\\;c\\\\d\\ne");
+});

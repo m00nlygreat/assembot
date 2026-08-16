@@ -8,6 +8,9 @@ RUN apt-get update \
 
 ENV NODE_ENV=production
 ENV DATABASE_PATH=/app/data/assembot.sqlite
+ENV HTTP_PORT=3000
+
+EXPOSE 3000
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev

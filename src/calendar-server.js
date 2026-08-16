@@ -1,0 +1,221 @@
+import http from "node:http";
+import {
+  buildCalendarSvg,
+  buildIcsCalendar,
+  renderCalendarPng,
+} from "./calendar.js";
+
+export const CALENDAR_SERVER_DEFAULT_HOST = "0.0.0.0";
+const CALENDAR_TITLE_CACHE_TTL_MS = 5 * 60 * 1_000;
+const SNOWFLAKE_PATTERN = /^\d{17,20}$/;
+const USER_CALENDAR_ROUTE_PATTERN = /^\/cal\/u([^/]+)\.(svg|png|ics)$/;
+const SERVER_CALENDAR_ROUTE_PATTERN = /^\/cal\/([^/]+)\.(svg|png|ics)$/;
+
+export function isValidUserId(userId) {
+  return SNOWFLAKE_PATTERN.test(String(userId ?? ""));
+}
+
+export function isValidServerId(serverId) {
+  return SNOWFLAKE_PATTERN.test(String(serverId ?? ""));
+}
+
+export function parseCalendarRoute(pathname) {
+  const userMatch = USER_CALENDAR_ROUTE_PATTERN.exec(pathname);
+  if (userMatch) {
+    return { scope: "user", userId: userMatch[1], format: userMatch[2] };
+  }
+
+  const serverMatch = SERVER_CALENDAR_ROUTE_PATTERN.exec(pathname);
+  if (serverMatch) {
+    return { scope: "server", serverId: serverMatch[1], format: serverMatch[2] };
+  }
+
+  return null;
+}
+
+export function createCalendarServer({
+  store,
+  port = 3_000,
+  host = CALENDAR_SERVER_DEFAULT_HOST,
+  now = () => Date.now(),
+  resolveTitle = null,
+} = {}) {
+  if (
+    !store
+    || typeof store.listUserConfirmedPosts !== "function"
+    || typeof store.listGuildConfirmedPosts !== "function"
+  ) {
+    throw new Error("Calendar server requires a compatible store");
+  }
+  const titleCache = new Map();
+
+  const server = http.createServer((request, response) => {
+    void handleCalendarRequest(request, response, { store, now, resolveTitle, titleCache }).catch((error) => {
+      console.error("calendar_request_failed", error);
+      sendResponse(response, request.method, 500, "text/plain; charset=utf-8", "캘린더를 생성하지 못했습니다.\n");
+    });
+  });
+  let startPromise = null;
+
+  return {
+    server,
+    async start() {
+      if (server.listening) return server.address();
+      if (startPromise) return startPromise;
+
+      startPromise = new Promise((resolve, reject) => {
+        const onError = (error) => {
+          server.off("listening", onListening);
+          reject(error);
+        };
+        const onListening = () => {
+          server.off("error", onError);
+          resolve(server.address());
+        };
+        server.once("error", onError);
+        server.once("listening", onListening);
+        server.listen(port, host);
+      }).finally(() => {
+        startPromise = null;
+      });
+      return startPromise;
+    },
+    async close() {
+      if (startPromise) {
+        await startPromise.catch(() => null);
+      }
+      if (!server.listening) return;
+      server.closeIdleConnections?.();
+      await new Promise((resolve, reject) => {
+        server.close((error) => {
+          if (error && error.code !== "ERR_SERVER_NOT_RUNNING") {
+            reject(error);
+            return;
+          }
+          resolve();
+        });
+      });
+    },
+  };
+}
+
+export async function handleCalendarRequest(request, response, {
+  store,
+  now = () => Date.now(),
+  resolveTitle = null,
+  titleCache = null,
+} = {}) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    sendResponse(response, request.method, 405, "text/plain; charset=utf-8", "GET 요청만 지원합니다.\n", {
+      Allow: "GET, HEAD",
+    });
+    return;
+  }
+
+  let url;
+  try {
+    url = new URL(request.url || "/", "http://assembot.local");
+  } catch {
+    sendResponse(response, request.method, 400, "text/plain; charset=utf-8", "잘못된 요청 경로입니다.\n");
+    return;
+  }
+
+  const route = parseCalendarRoute(url.pathname);
+  if (!route) {
+    sendResponse(response, request.method, 404, "text/plain; charset=utf-8", "요청한 경로를 찾을 수 없습니다.\n");
+    return;
+  }
+  const isUserCalendar = route.scope === "user";
+  const ownerId = isUserCalendar ? route.userId : route.serverId;
+  const isValidOwnerId = isUserCalendar ? isValidUserId(ownerId) : isValidServerId(ownerId);
+  if (!isValidOwnerId) {
+    sendResponse(
+      response,
+      request.method,
+      400,
+      "text/plain; charset=utf-8",
+      isUserCalendar ? "잘못된 사용자 ID입니다.\n" : "잘못된 서버 ID입니다.\n",
+    );
+    return;
+  }
+
+  const requestNowValue = typeof now === "function" ? now() : now;
+  const requestNow = requestNowValue instanceof Date ? requestNowValue.getTime() : Number(requestNowValue);
+  if (!Number.isFinite(requestNow)) throw new Error("Invalid calendar request time");
+  const posts = isUserCalendar
+    ? store.listUserConfirmedPosts(route.userId)
+    : store.listGuildConfirmedPosts(route.serverId);
+  const downloadPrefix = isUserCalendar ? `u${route.userId}` : route.serverId;
+  const commonHeaders = {
+    "Cache-Control": "no-store",
+    "Content-Disposition": `attachment; filename="assembot-${downloadPrefix}.${route.format}"`,
+    "X-Content-Type-Options": "nosniff",
+  };
+
+  if (route.format === "ics") {
+    sendResponse(
+      response,
+      request.method,
+      200,
+      "text/calendar; charset=utf-8",
+      buildIcsCalendar(
+        posts,
+        isUserCalendar
+          ? { userId: route.userId, now: requestNow }
+          : { serverId: route.serverId, now: requestNow },
+      ),
+      commonHeaders,
+    );
+    return;
+  }
+
+  const title = await resolveCalendarTitle(route, resolveTitle, titleCache);
+  const svg = buildCalendarSvg(posts, requestNow, {
+    ...(isUserCalendar ? { userId: route.userId } : { serverId: route.serverId }),
+    title: title || undefined,
+  });
+  if (route.format === "svg") {
+    sendResponse(response, request.method, 200, "image/svg+xml; charset=utf-8", svg, commonHeaders);
+    return;
+  }
+
+  sendResponse(response, request.method, 200, "image/png", renderCalendarPng(svg), commonHeaders);
+}
+
+async function resolveCalendarTitle(route, resolveTitle, titleCache) {
+  if (typeof resolveTitle !== "function") return null;
+
+  const isUserCalendar = route.scope === "user";
+  const ownerId = isUserCalendar ? route.userId : route.serverId;
+  const cacheKey = `${route.scope}:${ownerId}`;
+  const cached = titleCache?.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.title;
+
+  try {
+    const result = await resolveTitle(
+      isUserCalendar
+        ? { scope: "user", userId: route.userId }
+        : { scope: "server", serverId: route.serverId },
+    );
+    const title = typeof result === "string" ? result : result?.name;
+    if (!title?.trim()) return null;
+    const normalizedTitle = title.trim();
+    titleCache?.set(cacheKey, {
+      title: normalizedTitle,
+      expiresAt: Date.now() + CALENDAR_TITLE_CACHE_TTL_MS,
+    });
+    return normalizedTitle;
+  } catch {
+    return null;
+  }
+}
+
+function sendResponse(response, method, statusCode, contentType, body, headers = {}) {
+  const buffer = Buffer.isBuffer(body) ? body : Buffer.from(String(body), "utf8");
+  response.writeHead(statusCode, {
+    "Content-Type": contentType,
+    "Content-Length": buffer.length,
+    ...headers,
+  });
+  response.end(method === "HEAD" ? undefined : buffer);
+}

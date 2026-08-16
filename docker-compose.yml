@@ -5,8 +5,11 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    ports:
+      - "${HTTP_PORT:-3000}:${HTTP_PORT:-3000}"
     environment:
       DATABASE_PATH: /app/data/assembot.sqlite
+      HTTP_PORT: ${HTTP_PORT:-3000}
     volumes:
       - type: bind
         source: ./data
