@@ -53,6 +53,34 @@ test("새 동기화 컬럼과 부분 고유 인덱스를 반복 마이그레이�
   assert.ok(indexes.includes("idx_party_posts_thread_info_message_id"));
 }));
 
+test("기존 canceled·expired 상태를 closed로 한 번만 마이그레이션한다", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "assembot-status-migration-test-"));
+  const databasePath = path.join(directory, "legacy.sqlite");
+  let store = new Store(databasePath);
+
+  try {
+    const canceledId = createPost(store);
+    const expiredId = createPost(store);
+    store.db.prepare("UPDATE party_posts SET status = 'canceled' WHERE id = ?").run(canceledId);
+    store.db.prepare("UPDATE party_posts SET status = 'expired' WHERE id = ?").run(expiredId);
+    store.close();
+
+    store = new Store(databasePath);
+    assert.equal(store.getPartyPost(canceledId).status, "closed");
+    assert.equal(store.getPartyPost(expiredId).status, "closed");
+    assert.equal(store.getPartyPost(canceledId).contentRevision, 2);
+    assert.equal(store.getPartyPost(expiredId).contentRevision, 2);
+    store.close();
+
+    store = new Store(databasePath);
+    assert.equal(store.getPartyPost(canceledId).contentRevision, 2);
+    assert.equal(store.getPartyPost(expiredId).contentRevision, 2);
+  } finally {
+    store?.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("기존 모집의 event_time을 보존하면서 확정 일정 컬럼을 추가한다", () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "assembot-schedule-legacy-test-"));
   const databasePath = path.join(directory, "legacy.sqlite");
@@ -210,7 +238,7 @@ test("유저 캘린더 조회는 작성·참가한 활성 및 마감 모집을 �
     expiryEnabled: true,
   });
   store.addParticipant(joinedClosedId, userId);
-  store.markPostStatus(joinedClosedId, "expired");
+  store.markPostStatus(joinedClosedId, "closed");
 
   const authoredId = store.createPartyPost({
     guildId: "guild-c",
@@ -264,7 +292,7 @@ test("서버 캘린더 조회는 해당 서버의 활성 및 마감 확정 모�
     expiresAt: Date.now() + 60_000,
     expiryEnabled: true,
   });
-  store.markPostStatus(closedId, "expired");
+  store.markPostStatus(closedId, "closed");
   store.createPartyPost({
     guildId: "other-guild",
     channelId: "channel",
@@ -320,7 +348,7 @@ test("캘린더 쿼리는 기본 4주 범위와 상태·사용자 필터를 적�
     topic: "기본 범위 마감",
     startAt: Date.parse("2026-08-11T20:00:00+09:00"),
   });
-  store.markPostStatus(closedId, "expired");
+  store.markPostStatus(closedId, "closed");
   const deletedId = createCalendarPost({
     topic: "삭제된 모집",
     startAt: Date.parse("2026-08-12T20:00:00+09:00"),
@@ -383,13 +411,49 @@ test("비활동 자동 마감 대상은 유지기한 없는 활성 모집으로 
     expiresAt: 0,
     expiryEnabled: false,
   });
-  store.markPostStatus(closedPostId, "expired");
+  store.markPostStatus(closedPostId, "closed");
 
   assert.deepEqual(store.listActivePostsWithoutExpiry().map((post) => post.id), [noExpiryPostId]);
-  assert.equal(store.markInactivePostExpired(noExpiryPostId), true);
-  assert.equal(store.markInactivePostExpired(noExpiryPostId), false);
-  assert.equal(store.markInactivePostExpired(expiryPostId), false);
-  assert.equal(store.getPartyPost(noExpiryPostId).status, "expired");
+  assert.equal(store.markInactivePostClosed(noExpiryPostId), true);
+  assert.equal(store.markInactivePostClosed(noExpiryPostId), false);
+  assert.equal(store.markInactivePostClosed(expiryPostId), false);
+  assert.equal(store.getPartyPost(noExpiryPostId).status, "closed");
+}));
+
+test("closed 모집은 서버 유지기한 정책에 맞춰 active로 되살린다", () => withStore((store) => {
+  const noExpiryPostId = createPost(store);
+  store.markPostStatus(noExpiryPostId, "closed");
+  store.markExpiryReminderSent(noExpiryPostId);
+  store.recordSyncFailure(noExpiryPostId, "message_delete", Object.assign(new Error("forbidden"), { code: 50013 }));
+  const noExpiryRevision = store.getPartyPost(noExpiryPostId).contentRevision;
+
+  assert.equal(store.reactivateClosedPost(noExpiryPostId, { expiryEnabled: false, expiresAt: 123 }), true);
+  const noExpiryPost = store.getPartyPost(noExpiryPostId);
+  assert.equal(noExpiryPost.status, "active");
+  assert.equal(noExpiryPost.expiryEnabled, false);
+  assert.equal(noExpiryPost.expiresAt, 0);
+  assert.equal(noExpiryPost.expiryRemindedAt, null);
+  assert.equal(noExpiryPost.syncFailureCount, 0);
+  assert.equal(noExpiryPost.syncRetryAt, null);
+  assert.equal(noExpiryPost.syncLastError, null);
+  assert.equal(noExpiryPost.contentRevision, noExpiryRevision + 1);
+  assert.equal(store.reactivateClosedPost(noExpiryPostId, { expiryEnabled: false, expiresAt: 0 }), false);
+
+  const expiryPostId = createPost(store);
+  store.markPostStatus(expiryPostId, "closed");
+  const expiresAt = Date.now() + 3 * 24 * 60 * 60 * 1000;
+  assert.equal(store.reactivateClosedPost(expiryPostId, { expiryEnabled: true, expiresAt }), true);
+  const expiryPost = store.getPartyPost(expiryPostId);
+  assert.equal(expiryPost.status, "active");
+  assert.equal(expiryPost.expiryEnabled, true);
+  assert.equal(expiryPost.expiresAt, expiresAt);
+
+  const invalidExpiryPostId = createPost(store);
+  store.markPostStatus(invalidExpiryPostId, "closed");
+  assert.throws(
+    () => store.reactivateClosedPost(invalidExpiryPostId, { expiryEnabled: true, expiresAt: Date.now() - 1 }),
+    /expiry must be in the future/,
+  );
 }));
 
 test("Discord 메시지 삭제 이벤트용 보정은 활성 모집만 삭제 상태로 바꾼다", () => withStore((store) => {
@@ -554,7 +618,7 @@ test("삭제 실패는 종료 표현이 성공해도 백오프 재시도 대상�
   const id = createPost(store);
   store.attachMessage(id, "message");
   store.addParticipant(id, "author");
-  store.markPostStatus(id, "expired");
+  store.markPostStatus(id, "closed");
   const revision = store.getPartyPost(id).contentRevision;
   store.recordSyncFailure(id, "message_delete", Object.assign(new Error("forbidden"), { code: 50013 }));
   store.markImageRevision(id, revision);

@@ -181,7 +181,7 @@ test("참가자가 세 줄을 넘겨도 모두 카드에 표시한다", async ()
 });
 
 test("종료 모델은 종료 문구를 표시한다", async () => {
-  const post = makePost({ status: "expired" });
+  const post = makePost({ status: "closed" });
   const participants = makeParticipants(2);
   const model = createPartyDisplayModel(post, participants.length, NOW);
   const { svg } = await renderPartyCard({ model, participants, now: NOW });

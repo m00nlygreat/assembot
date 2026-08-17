@@ -54,6 +54,12 @@ export function buildThreadInfoButtons(post, now = Date.now()) {
   if (closed) {
     return [
       new ActionRowBuilder().addComponents(
+        ...(post.status === "closed"
+          ? [new ButtonBuilder()
+            .setCustomId(`party:revive:${post.id}`)
+            .setLabel("살리기")
+            .setStyle(ButtonStyle.Success)]
+          : []),
         new ButtonBuilder()
           .setCustomId(`party:repost:${post.id}`)
           .setLabel("그대로 다시 모집")
@@ -103,6 +109,21 @@ export function buildExpiryReminderButtons(postId) {
         .setCustomId(`party:expiry_extend:${postId}:7`)
         .setLabel("7일 연장")
         .setStyle(ButtonStyle.Secondary),
+    ),
+  ];
+}
+
+export function buildReviveRetentionComponents(postId) {
+  return [
+    new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`party:revive_retention:${postId}`)
+        .setPlaceholder("새 게시 유지기한 선택")
+        .addOptions(
+          { label: "1일", value: "1" },
+          { label: "3일", value: "3" },
+          { label: "7일", value: "7" },
+        ),
     ),
   ];
 }

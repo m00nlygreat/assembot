@@ -75,7 +75,7 @@ test("HTTP 서버는 기존 서버 SVG 경로와 서버명 레이블을 제공�
   await withServer([
     {
       id: 7,
-      status: "expired",
+      status: "closed",
       confirmedStartAt: Date.parse("2026-08-13T20:00:00+09:00"),
       topic: "마감 게임",
     },
@@ -129,7 +129,7 @@ test("HTTP 서버는 날짜·상태 파라미터로 커스텀 캘린더를 제�
   await withServer([
     {
       id: 21,
-      status: "expired",
+      status: "closed",
       confirmedStartAt: Date.parse("2026-08-31T20:00:00+09:00"),
       topic: "월말 일정",
     },

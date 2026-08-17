@@ -108,7 +108,7 @@ test("메인 글에는 참가·게임 정보 버튼을 두고 고정 댓글에�
 
   const closedPost = {
     id: 1,
-    status: "expired",
+    status: "closed",
     expiryEnabled: true,
     expiresAt: 0,
     gameUrl: "https://example.com/game",
@@ -120,9 +120,10 @@ test("메인 글에는 참가·게임 정보 버튼을 두고 고정 댓글에�
   const closedThreadButtons = buildThreadInfoButtons(closedPost);
   assert.deepEqual(
     closedThreadButtons[0].components.map((button) => button.data.label),
-    ["그대로 다시 모집", "모집 삭제"],
+    ["살리기", "그대로 다시 모집", "모집 삭제"],
   );
-  assert.equal(closedThreadButtons[0].components[1].data.custom_id, "party:delete:1");
+  assert.equal(closedThreadButtons[0].components[0].data.custom_id, "party:revive:1");
+  assert.equal(closedThreadButtons[0].components[2].data.custom_id, "party:delete:1");
 
   const deletedPost = { ...closedPost, status: "deleted" };
   const deletedThreadButtons = buildThreadInfoButtons(deletedPost);

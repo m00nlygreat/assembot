@@ -48,6 +48,7 @@ import {
   buildPartyButtons,
   buildRecruitmentCloseDmComponents,
   buildRecruitmentCloseReasonModal,
+  buildReviveRetentionComponents,
   buildThreadInfoButtons,
 } from "./ui.js";
 
@@ -436,11 +437,38 @@ async function handleButton(interaction) {
       await replyEphemeral(interaction, "모집 작성자만 마감 사유를 전달할 수 있습니다.");
       return;
     }
-    if (!["canceled", "deleted"].includes(post.status)) {
+    if (!["closed", "deleted"].includes(post.status)) {
       await replyEphemeral(interaction, "아직 마감되지 않은 모집입니다.");
       return;
     }
     await interaction.showModal(buildRecruitmentCloseReasonModal(post.id));
+    return;
+  }
+
+  if (action === "revive") {
+    if (!post) {
+      await replyEphemeral(interaction, "모집글을 찾을 수 없습니다.");
+      return;
+    }
+    if (post.status !== "closed") {
+      await replyEphemeral(interaction, "살릴 수 있는 마감 상태의 모집이 아닙니다.");
+      return;
+    }
+    if (!canManagePost(interaction.member, post)) {
+      await replyEphemeral(interaction, "모집 작성자 또는 서버 관리자만 사용할 수 있습니다.");
+      return;
+    }
+
+    const settings = store.getSettings(post.guildId);
+    if (settings.expiryEnabled) {
+      await replyEphemeral(interaction, "새 게시 유지기한을 선택해 주세요.", {
+        components: buildReviveRetentionComponents(post.id),
+        deleteAfterMs: null,
+      });
+      return;
+    }
+
+    await reviveRecruitment(interaction, post, { expiryEnabled: false });
     return;
   }
 
@@ -586,9 +614,105 @@ async function extendPostFromExpiryReminder(interaction, post, days) {
   });
 }
 
+async function reviveRecruitment(interaction, post, {
+  expiryEnabled,
+  retentionDays = null,
+  updateOriginal = false,
+}) {
+  if (expiryEnabled && ![1, 3, 7].includes(retentionDays)) {
+    await replyEphemeral(interaction, "유지기한을 다시 선택해 주세요.");
+    return;
+  }
+
+  if (updateOriginal) {
+    await interaction.deferUpdate();
+  } else {
+    await deferEphemeral(interaction);
+  }
+
+  const expiresAt = expiryEnabled
+    ? Date.now() + retentionDays * 24 * 60 * 60 * 1000
+    : 0;
+  const reactivated = store.reactivateClosedPost(post.id, { expiryEnabled, expiresAt });
+  if (!reactivated) {
+    await finishReviveInteraction(interaction, "이미 모집 상태가 변경되었습니다.", updateOriginal);
+    return;
+  }
+
+  await refreshPartyPresentationSafely(post.id);
+  const currentPost = store.getPartyPost(post.id);
+  if (!currentPost || currentPost.status !== "active") {
+    if (currentPost) await refreshThreadInfoSafely(currentPost.id);
+    await finishReviveInteraction(
+      interaction,
+      "기존 모집 메시지를 찾을 수 없어 모집을 살리지 못했습니다.",
+      updateOriginal,
+    );
+    return;
+  }
+
+  await sendPartyThreadMessage(currentPost, `${interaction.user}님이 모집을 다시 열었습니다.`);
+  const content = expiryEnabled
+    ? `모집을 다시 열었습니다.\n새 유지기한: <t:${Math.floor(expiresAt / 1000)}:R>`
+    : "모집을 다시 열었습니다.";
+  await finishReviveInteraction(interaction, content, updateOriginal);
+}
+
+async function finishReviveInteraction(interaction, content, updateOriginal) {
+  if (!updateOriginal) {
+    await editEphemeral(interaction, content);
+    return;
+  }
+
+  try {
+    await interaction.editReply({
+      content: withAutoDeleteNotice(content),
+      components: [],
+    });
+  } catch (error) {
+    if (!isDiscordMissingResource(error)) throw error;
+    return;
+  }
+  scheduleDelete(() => interaction.deleteReply());
+}
+
 async function handleSelectMenu(interaction) {
-  const [scope, action, draftId, pageText] = interaction.customId.split(":");
-  if (scope !== "party" || !["create_retention", "create_mention"].includes(action)) return;
+  const [scope, action, targetId, pageText] = interaction.customId.split(":");
+  if (scope !== "party") return;
+
+  if (action === "revive_retention") {
+    const post = store.getPartyPost(Number(targetId));
+    if (!post) {
+      await replyEphemeral(interaction, "모집글을 찾을 수 없습니다.");
+      return;
+    }
+    if (post.status !== "closed") {
+      await replyEphemeral(interaction, "살릴 수 있는 마감 상태의 모집이 아닙니다.");
+      return;
+    }
+    if (!canManagePost(interaction.member, post)) {
+      await replyEphemeral(interaction, "모집 작성자 또는 서버 관리자만 사용할 수 있습니다.");
+      return;
+    }
+
+    const retentionDays = Number(interaction.values[0]);
+    if (![1, 3, 7].includes(retentionDays)) {
+      await replyEphemeral(interaction, "유지기한을 다시 선택해 주세요.");
+      return;
+    }
+
+    const settings = store.getSettings(post.guildId);
+    await reviveRecruitment(interaction, post, {
+      expiryEnabled: settings.expiryEnabled,
+      retentionDays,
+      updateOriginal: true,
+    });
+    return;
+  }
+
+  if (!["create_retention", "create_mention"].includes(action)) return;
+
+  const draftId = targetId;
 
   const draft = getOwnedCreateDraft(interaction, draftId);
   if (!draft) {
@@ -808,7 +932,7 @@ async function closeRecruitment(interaction, post, participants = store.listPart
   await deferEphemeral(interaction);
   store.addCancellation(post.id, interaction.user.id, "recruitment_close", "");
   await sendPartyThreadMessage(post, `${interaction.user}님이 모집을 마감했습니다.`);
-  store.markPostStatus(post.id, "canceled");
+  store.markPostStatus(post.id, "closed");
 
   const settings = store.getSettings(post.guildId);
   const deleted = settings.autoDeleteEnabled
@@ -841,7 +965,7 @@ async function submitRecruitmentCloseReason(interaction, post) {
     await replyEphemeral(interaction, "모집 작성자만 마감 사유를 전달할 수 있습니다.");
     return;
   }
-  if (!["canceled", "deleted"].includes(post.status)) {
+  if (!["closed", "deleted"].includes(post.status)) {
     await replyEphemeral(interaction, "아직 마감되지 않은 모집입니다.");
     return;
   }
@@ -1167,7 +1291,7 @@ async function closeInactivePostIfNeeded(post) {
       store.clearSyncFailureIfComplete(post.id);
       return;
     }
-    if (!store.markInactivePostExpired(post.id)) return;
+    if (!store.markInactivePostClosed(post.id)) return;
 
     await refreshPartyPresentationSafely(post.id);
   } catch (error) {
@@ -1414,7 +1538,7 @@ async function deleteExpiredPosts() {
 
   await Promise.allSettled(expiredPosts.map(async (post) => {
     const settings = store.getSettings(post.guildId);
-    store.markPostStatus(post.id, "expired");
+    store.markPostStatus(post.id, "closed");
     let deleted = false;
     if (settings.autoDeleteEnabled) {
       deleted = await safeDeleteMessage(post);

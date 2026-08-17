@@ -85,7 +85,7 @@ test("SVG는 활성·마감 모집을 아이콘과 막대 색상으로 구분한
     },
     {
       id: 2,
-      status: "expired",
+      status: "closed",
       confirmedStartAt: Date.parse("2026-08-12T20:00:00+09:00"),
       topic: "마감 레이드",
     },
@@ -128,10 +128,10 @@ test("SVG는 이모지 글리프를 Twemoji 경로로 삽입한다", () => {
 
 test("날짜 칸은 전체 일정 수를 표시하고 활성 일정을 먼저 최대 3개 보여준다", () => {
   const posts = [
-    { id: 1, status: "expired", confirmedStartAt: Date.parse("2026-08-12T18:00:00+09:00"), topic: "마감 이른" },
+    { id: 1, status: "closed", confirmedStartAt: Date.parse("2026-08-12T18:00:00+09:00"), topic: "마감 이른" },
     { id: 2, status: "active", confirmedStartAt: Date.parse("2026-08-12T20:00:00+09:00"), topic: "활성 늦은" },
     { id: 3, status: "active", confirmedStartAt: Date.parse("2026-08-12T19:00:00+09:00"), topic: "활성 이른" },
-    { id: 4, status: "expired", confirmedStartAt: Date.parse("2026-08-12T21:00:00+09:00"), topic: "마감 늦은" },
+    { id: 4, status: "closed", confirmedStartAt: Date.parse("2026-08-12T21:00:00+09:00"), topic: "마감 늦은" },
     { id: 5, status: "active", confirmedStartAt: Date.parse("2026-08-12T22:00:00+09:00"), topic: "활성 가장 늦은" },
   ];
   const model = buildCalendarModel(posts, NOW);
@@ -175,7 +175,7 @@ test("ICS는 활성·마감 확정 일정마다 VEVENT를 만들고 KST와 특�
     },
     {
       id: 2,
-      status: "expired",
+      status: "closed",
       confirmedStartAt: Date.parse("2026-08-23T20:00:00+09:00"),
       topic: "제외",
     },
@@ -200,7 +200,7 @@ test("ICS는 활성·마감 확정 일정마다 VEVENT를 만들고 KST와 특�
   assert.ok(ics.includes("DESCRIPTION:토요일\\n저녁"));
   assert.match(ics, /SUMMARY:제외/);
   assert.doesNotMatch(ics, /삭제되어 제외/);
-  assert.match(ics, /X-ASSEMBOT-STATUS:expired/);
+  assert.match(ics, /X-ASSEMBOT-STATUS:closed/);
   assert.match(ics, /DTSTAMP:20260816T030000Z/);
   assert.match(ics, /\r\nEND:VCALENDAR\r\n$/);
 });

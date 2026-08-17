@@ -6,6 +6,7 @@ import {
   buildEditModal,
   buildRecruitmentCloseDmComponents,
   buildRecruitmentCloseReasonModal,
+  buildReviveRetentionComponents,
   buildThreadInfoButtons,
 } from "../src/ui.js";
 
@@ -72,12 +73,28 @@ test("초기값이 null이어도 생성 모달을 만든다", () => {
 });
 
 test("고정 모집 정보에는 상태와 관계없이 그대로 다시 모집 버튼을 표시한다", () => {
-  for (const status of ["active", "canceled", "deleted"]) {
+  for (const status of ["active", "closed", "deleted"]) {
     const rows = buildThreadInfoButtons({ id: 7, status, expiryEnabled: false, expiresAt: 0 });
     const ids = rows.flatMap((row) => row.components.map((component) => component.data.custom_id));
     assert.ok(ids.includes("party:repost:7"));
     assert.equal(rows.flatMap((row) => row.components).find((component) => component.data.custom_id === "party:repost:7").data.label, "그대로 다시 모집");
   }
+});
+
+test("closed 모집에는 살리기 버튼과 새 유지기한 선택지를 표시한다", () => {
+  const buttons = buildThreadInfoButtons({
+    id: 7,
+    status: "closed",
+    expiryEnabled: false,
+    expiresAt: 0,
+  }).flatMap((row) => row.components);
+  const reviveButton = buttons.find((button) => button.data.custom_id === "party:revive:7");
+  assert.equal(reviveButton.data.label, "살리기");
+
+  const select = buildReviveRetentionComponents(7)[0].components[0].toJSON();
+  assert.equal(select.custom_id, "party:revive_retention:7");
+  assert.equal(select.placeholder, "새 게시 유지기한 선택");
+  assert.deepEqual(select.options.map((option) => option.value), ["1", "3", "7"]);
 });
 
 test("마감 사유 전달 DM에는 단일 버튼과 사유 입력 모달을 사용한다", () => {

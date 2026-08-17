@@ -3,6 +3,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { buildCalendarRange } from "./calendar-range.js";
 
+const PARTY_POST_STATUSES = new Set(["active", "closed", "deleted"]);
+
 export class Store {
   constructor(filePath) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -118,6 +120,13 @@ export class Store {
     this.addColumnIfMissing("party_posts", "sync_failure_count", "INTEGER NOT NULL DEFAULT 0");
     this.addColumnIfMissing("party_posts", "sync_retry_at", "INTEGER");
     this.addColumnIfMissing("party_posts", "sync_last_error", "TEXT");
+    this.db
+      .prepare(`
+        UPDATE party_posts
+        SET status = 'closed', content_revision = content_revision + 1, updated_at = ?
+        WHERE status IN ('canceled', 'expired')
+      `)
+      .run(this.now());
     this.db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_party_posts_thread_id
         ON party_posts(thread_id);
@@ -405,6 +414,7 @@ export class Store {
   }
 
   markPostStatus(postId, status) {
+    if (!PARTY_POST_STATUSES.has(status)) throw new Error(`Unknown party post status: ${status}`);
     this.db
       .prepare(`
         UPDATE party_posts
@@ -414,14 +424,39 @@ export class Store {
       .run(status, status, this.now(), postId);
   }
 
-  markInactivePostExpired(postId) {
+  markInactivePostClosed(postId) {
     const result = this.db
       .prepare(`
         UPDATE party_posts
-        SET status = 'expired', content_revision = content_revision + 1, updated_at = ?
+        SET status = 'closed', content_revision = content_revision + 1, updated_at = ?
         WHERE id = ? AND status = 'active' AND expiry_enabled = 0
       `)
       .run(this.now(), postId);
+    return result.changes > 0;
+  }
+
+  reactivateClosedPost(postId, { expiryEnabled, expiresAt }) {
+    const now = this.now();
+    const usesExpiry = Boolean(expiryEnabled);
+    if (usesExpiry && (!Number.isFinite(expiresAt) || expiresAt <= now)) {
+      throw new Error("Reactivated post expiry must be in the future");
+    }
+
+    const result = this.db
+      .prepare(`
+        UPDATE party_posts
+        SET status = 'active',
+            expiry_enabled = ?,
+            expires_at = ?,
+            expiry_reminded_at = NULL,
+            sync_failure_count = 0,
+            sync_retry_at = NULL,
+            sync_last_error = NULL,
+            content_revision = content_revision + 1,
+            updated_at = ?
+        WHERE id = ? AND status = 'closed'
+      `)
+      .run(usesExpiry ? 1 : 0, usesExpiry ? expiresAt : 0, now, postId);
     return result.changes > 0;
   }
 
@@ -590,7 +625,7 @@ export class Store {
     return this.db
       .prepare(`
         SELECT * FROM party_posts
-        WHERE (status = 'active' OR sync_failure_count > 0)
+        WHERE (status <> 'deleted' OR sync_failure_count > 0)
           AND (sync_retry_at IS NULL OR sync_retry_at <= ?)
           AND (
             image_revision < content_revision
@@ -756,7 +791,7 @@ function buildCalendarStatusFilter(status, now) {
     };
   }
   return {
-    sql: "AND status <> 'deleted' AND (status <> 'active' OR (status = 'active' AND expiry_enabled = 1 AND expires_at <= ?))",
+    sql: "AND (status = 'closed' OR (status = 'active' AND expiry_enabled = 1 AND expires_at <= ?))",
     args: [now],
   };
 }
