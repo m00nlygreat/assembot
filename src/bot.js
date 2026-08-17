@@ -26,6 +26,7 @@ import { buildThreadInfo } from "./thread-info.js";
 import { getRecruitmentCloseRecipients } from "./party-policy.js";
 import { getParticipantLabel } from "./participant-label.js";
 import { parseScheduleText, SCHEDULE_TIME_ZONE } from "./gemini-schedule.js";
+import { createWebhookLogger } from "./webhook-logger.js";
 import { canManagePost, isGuildManager } from "./party-access.js";
 import {
   buildGameStartNoticeMessages,
@@ -52,6 +53,7 @@ import {
 
 const config = loadConfig();
 requireRuntimeConfig(config);
+const webhookLogger = createWebhookLogger({ webhookUrl: config.discordWebhookUrl });
 
 const store = new Store(config.databasePath);
 const client = new Client({
@@ -219,7 +221,7 @@ async function submitPostCreate(interaction, draftId) {
 
   draft.requiredInfo = { topic, capacity, eventTime, description };
   await deferEphemeral(interaction);
-  const confirmedSchedule = await tryParseInitialSchedule(eventTime, interaction);
+  const confirmedSchedule = await tryParseInitialSchedule(eventTime, interaction, topic);
   await publishPartyPost(interaction, draft, {
     gameUrl,
     mentionRoleId: draft.mentionRoleId,
@@ -235,7 +237,7 @@ async function submitPostCreate(interaction, draftId) {
   );
 }
 
-async function tryParseInitialSchedule(eventTime, interaction) {
+async function tryParseInitialSchedule(eventTime, interaction, recruitmentTitle) {
   if (!eventTime) return null;
 
   try {
@@ -243,6 +245,8 @@ async function tryParseInitialSchedule(eventTime, interaction) {
       apiKey: config.geminiApiKey,
       requestedAt: new Date(interaction.createdTimestamp || Date.now()),
       timeZone: SCHEDULE_TIME_ZONE,
+      logGeminiUsage: webhookLogger.logGeminiUsage,
+      logContext: buildGeminiLogContext(interaction, recruitmentTitle),
     });
   } catch (error) {
     console.error("initial_schedule_confirmation_failed", {
@@ -251,6 +255,20 @@ async function tryParseInitialSchedule(eventTime, interaction) {
     });
     return null;
   }
+}
+
+function buildGeminiLogContext(interaction, recruitmentTitle) {
+  return {
+    serverId: interaction.guildId || interaction.guild?.id || null,
+    serverName: interaction.guild?.name || null,
+    userId: interaction.user?.id || null,
+    userName: interaction.member?.displayName
+      || interaction.user?.globalName
+      || interaction.user?.username
+      || interaction.user?.tag
+      || null,
+    recruitmentTitle: recruitmentTitle || null,
+  };
 }
 
 async function publishPartyPost(interaction, draft, additionalInfo = {}) {
@@ -712,6 +730,8 @@ async function confirmSchedule(interaction) {
       apiKey: config.geminiApiKey,
       requestedAt: new Date(interaction.createdTimestamp || Date.now()),
       timeZone: SCHEDULE_TIME_ZONE,
+      logGeminiUsage: webhookLogger.logGeminiUsage,
+      logContext: buildGeminiLogContext(interaction, post.topic),
     });
     store.setConfirmedSchedule(post.id, schedule.startAt, schedule.endAt);
     await refreshPartyPresentationSafely(post.id);

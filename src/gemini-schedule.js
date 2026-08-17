@@ -1,3 +1,5 @@
+import { sendGeminiUsageLog } from "./webhook-logger.js";
+
 export const GEMINI_SCHEDULE_MODEL = "gemini-3.6-flash";
 export const SCHEDULE_TIME_ZONE = "Asia/Seoul";
 const GEMINI_JSON_MIME_TYPE = "APPLICATION_JSON";
@@ -40,57 +42,99 @@ export async function parseScheduleText(text, options = {}) {
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   if (typeof fetchImpl !== "function") throw new GeminiScheduleError("fetch_unavailable");
 
-  const response = await fetchImpl(GEMINI_GENERATE_CONTENT_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey,
-    },
-    body: JSON.stringify({
-      contents: [{
-        role: "user",
-        parts: [{ text: buildSchedulePrompt(input, requestedAt, timeZone) }],
-      }],
-      generationConfig: {
-        responseFormat: {
-          text: {
-            mimeType: GEMINI_JSON_MIME_TYPE,
-            schema: scheduleResponseSchema,
+  const logGeminiUsage = options.logGeminiUsage || sendGeminiUsageLog;
+  let requestStarted = false;
+  let responseText = "";
+  try {
+    requestStarted = true;
+    const response = await fetchImpl(GEMINI_GENERATE_CONTENT_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        contents: [{
+          role: "user",
+          parts: [{ text: buildSchedulePrompt(input, requestedAt, timeZone) }],
+        }],
+        generationConfig: {
+          responseFormat: {
+            text: {
+              mimeType: GEMINI_JSON_MIME_TYPE,
+              schema: scheduleResponseSchema,
+            },
           },
         },
-      },
-    }),
-    signal: options.signal || AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+      }),
+      signal: options.signal || AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
 
-  if (!response.ok) {
-    const error = new GeminiScheduleError("api_error", `Gemini API request failed with ${response.status}`);
-    error.status = response.status;
+    if (!response.ok) {
+      const error = new GeminiScheduleError("api_error", `Gemini API request failed with ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new GeminiScheduleError("invalid_api_response");
+    }
+
+    responseText = payload?.candidates?.[0]?.content?.parts
+      ?.filter((part) => part?.thought !== true)
+      ?.map((part) => typeof part?.text === "string" ? part.text : "")
+      .join("")
+      .trim();
+    if (!responseText) throw new GeminiScheduleError("empty_model_result");
+
+    let result;
+    try {
+      result = JSON.parse(responseText);
+    } catch {
+      throw new GeminiScheduleError("invalid_json_result");
+    }
+
+    const normalizedResult = normalizeScheduleResult(result);
+    queueGeminiUsageLog(logGeminiUsage, options, {
+      input,
+      output: normalizedResult,
+    });
+    return normalizedResult;
+  } catch (error) {
+    if (requestStarted) {
+      queueGeminiUsageLog(logGeminiUsage, options, {
+        input,
+        output: responseText || null,
+        error: toLoggableGeminiError(error),
+      });
+    }
     throw error;
   }
+}
 
-  let payload;
-  try {
-    payload = await response.json();
-  } catch {
-    throw new GeminiScheduleError("invalid_api_response");
-  }
+function queueGeminiUsageLog(logGeminiUsage, options, entry) {
+  if (typeof logGeminiUsage !== "function") return;
 
-  const responseText = payload?.candidates?.[0]?.content?.parts
-    ?.filter((part) => part?.thought !== true)
-    ?.map((part) => typeof part?.text === "string" ? part.text : "")
-    .join("")
-    .trim();
-  if (!responseText) throw new GeminiScheduleError("empty_model_result");
+  void Promise.resolve().then(() => logGeminiUsage({
+    ...options.logContext,
+    model: GEMINI_SCHEDULE_MODEL,
+    ...entry,
+  })).catch((error) => {
+    console.error("gemini_usage_log_failed", {
+      code: error?.code || error?.name || "unknown",
+      status: error?.status,
+    });
+  });
+}
 
-  let result;
-  try {
-    result = JSON.parse(responseText);
-  } catch {
-    throw new GeminiScheduleError("invalid_json_result");
-  }
-
-  return normalizeScheduleResult(result);
+function toLoggableGeminiError(error) {
+  return {
+    code: error?.code || error?.name || "unknown",
+    ...(error?.status === undefined ? {} : { status: error.status }),
+  };
 }
 
 export function normalizeScheduleResult(result) {

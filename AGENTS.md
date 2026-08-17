@@ -18,3 +18,9 @@
 
 - 슬래시 커맨드의 이름, 설명, 옵션 등 커맨드 정의를 변경하면 검증 후 반드시 `npm run deploy:commands`를 실행해 Discord에 반영한다.
 - 배포에는 `.env`의 `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`가 필요하다. 특정 서버에만 등록하려면 `npm run deploy:commands -- --guild-id <서버 ID>`를 실행한다.
+
+## 웹훅 로그
+
+- 웹훅 주소는 `DISCORD_WEBHOOK_URL` 환경변수로만 관리하고 저장소에 실제 주소나 토큰을 기록하지 않는다.
+- Gemini 사용 로그는 서버, 유저, 모집 제목, 인풋, 아웃풋과 오류 상태를 기록한다. 웹훅 전송 실패는 본래 기능을 중단시키지 않는다.
+- 새 로그 종류는 `src/webhook-logger.js`의 `registerLogType()`과 payload builder를 사용해 확장한다.

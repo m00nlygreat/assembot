@@ -91,3 +91,60 @@ test("Gemini API 실패와 빈 결과는 변환 실패로 처리한다", async (
     (error) => error instanceof GeminiScheduleError && error.code === "empty_model_result",
   );
 });
+
+test("Gemini 성공·실패 사용 로그에 호출 문맥과 결과를 전달한다", async () => {
+  const logs = [];
+  const startText = "2026-08-22T20:00:00+09:00";
+  await parseScheduleText("토요일 8시", {
+    apiKey: "test-key",
+    logContext: {
+      serverName: "테스트 서버",
+      serverId: "guild-1",
+      userName: "홍길동",
+      userId: "user-1",
+      recruitmentTitle: "레이드 모집",
+    },
+    logGeminiUsage: (entry) => logs.push(entry),
+    fetchImpl: async () => okResponse({ start_at: startText }),
+  });
+
+  assert.deepEqual(logs, [{
+    serverName: "테스트 서버",
+    serverId: "guild-1",
+    userName: "홍길동",
+    userId: "user-1",
+    recruitmentTitle: "레이드 모집",
+    model: GEMINI_SCHEDULE_MODEL,
+    input: "토요일 8시",
+    output: { startAt: Date.parse(startText), endAt: null },
+  }]);
+
+  logs.length = 0;
+  await assert.rejects(
+    () => parseScheduleText("토요일 8시", {
+      apiKey: "test-key",
+      logContext: { recruitmentTitle: "실패 모집" },
+      logGeminiUsage: (entry) => logs.push(entry),
+      fetchImpl: async () => ({ ok: false, status: 503 }),
+    }),
+    (error) => error instanceof GeminiScheduleError && error.code === "api_error",
+  );
+  assert.equal(logs.length, 1);
+  assert.deepEqual(logs[0].error, { code: "api_error", status: 503 });
+  assert.equal(logs[0].output, null);
+});
+
+test("웹훅 로거의 동기·비동기 실패는 Gemini 결과를 방해하지 않는다", async () => {
+  const result = await parseScheduleText("내일 저녁 8시", {
+    apiKey: "test-key",
+    logGeminiUsage: () => {
+      throw new Error("webhook unavailable");
+    },
+    fetchImpl: async () => okResponse({ start_at: "2026-08-22T20:00:00+09:00" }),
+  });
+
+  assert.deepEqual(result, {
+    startAt: Date.parse("2026-08-22T20:00:00+09:00"),
+    endAt: null,
+  });
+});

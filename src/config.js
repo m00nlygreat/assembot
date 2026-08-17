@@ -11,6 +11,7 @@ export function loadConfig() {
     token,
     clientId,
     geminiApiKey: process.env.GEMINI_API_KEY,
+    discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL,
     databasePath: path.resolve(process.env.DATABASE_PATH || "./data/assembot.sqlite"),
     httpPort: parseHttpPort(process.env.HTTP_PORT),
   };

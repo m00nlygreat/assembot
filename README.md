@@ -17,7 +17,7 @@ Discord 서버에서 파티 모집과 참가 신청을 간편하게 관리하는
 
 Node.js 22.5 이상이 필요합니다.
 
-1. `.env.example`을 `.env`로 복사하고 Discord 봇 토큰, Client ID, 모집 일정 확정에 사용할 `GEMINI_API_KEY`를 입력합니다.
+1. `.env.example`을 `.env`로 복사하고 Discord 봇 토큰, Client ID, 모집 일정 확정에 사용할 `GEMINI_API_KEY`를 입력합니다. `DISCORD_WEBHOOK_URL`을 설정하면 Gemini 사용 로그도 해당 Discord 웹훅으로 전송합니다.
 2. 의존성을 설치하고 슬래시 커맨드를 등록합니다.
 3. 봇을 실행합니다.
 
@@ -40,6 +40,12 @@ npm run deploy:commands:live
 ```
 
 기본 데이터베이스는 `./data/assembot.sqlite`에 생성됩니다. 위치를 바꾸려면 `DATABASE_PATH`를 설정하세요.
+
+## 웹훅 로그
+
+`DISCORD_WEBHOOK_URL`이 설정된 경우 Gemini 일정 변환마다 서버·유저·모집 제목·인풋·아웃풋을 Discord Embed로 기록합니다. API 오류와 응답 해석 오류도 기록하며, 웹훅 전송 실패는 모집 생성이나 일정 확정 결과에 영향을 주지 않습니다.
+
+웹훅 로거는 로그 타입별 payload builder를 등록할 수 있는 확장 구조입니다. 새 로그는 `registerLogType()`과 `log()`를 사용해 같은 웹훅으로 보낼 수 있습니다.
 
 ## 캘린더 웹서버
 
