@@ -184,6 +184,7 @@ export async function handleCalendarRequest(request, response, {
     now: requestNow,
     timeZone: CALENDAR_TIME_ZONE,
     status: calendarQuery.status,
+    includeUnscheduled: route.format !== "ics",
   };
   const posts = isUserCalendar
     ? store.listUserConfirmedPosts(route.userId, queryOptions)

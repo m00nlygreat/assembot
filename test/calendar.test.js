@@ -75,7 +75,7 @@ test("일정의 날짜와 시각은 UTC 저장값을 서울 현지 날짜·시�
   ]);
 });
 
-test("SVG는 활성·마감 모집을 아이콘과 막대 색상으로 구분한다", () => {
+test("SVG는 활성 모집만 카드와 막대로 표시하고 마감 모집은 텍스트와 체크마크만 표시한다", () => {
   const svg = buildCalendarSvg([
     {
       id: 1,
@@ -102,14 +102,60 @@ test("SVG는 활성·마감 모집을 아이콘과 막대 색상으로 구분한
   assert.match(svg, /data-date="2026-08-11"/);
   assert.match(svg, /20:00 A&amp;B &lt;레이드&gt;/);
   assert.equal(svg.includes("20:00 A&B <레이드>"), false);
-  assert.match(svg, /data-field="event"[^>]*data-status="active"[^>]*data-icon="🤘"/);
-  assert.match(svg, /data-field="event"[^>]*data-status="closed"[^>]*data-icon="✔"/);
+  assert.match(svg, /data-field="event"[^>]*data-variant="chip"[^>]*data-status="active"[^>]*data-icon="🤘"/);
+  assert.match(svg, /data-field="event"[^>]*data-variant="plain"[^>]*data-status="closed"[^>]*data-icon="✔"/);
   assert.doesNotMatch(svg, /삭제된 레이드/);
   const activeBarColor = svg.match(/data-field="event-bar" data-status="active"[^>]*fill="([^"]+)"/)?.[1];
-  const closedBarColor = svg.match(/data-field="event-bar" data-status="closed"[^>]*fill="([^"]+)"/)?.[1];
   assert.ok(activeBarColor);
-  assert.ok(closedBarColor);
-  assert.notEqual(activeBarColor, closedBarColor);
+  assert.equal(svg.includes('data-field="event-bar" data-status="closed"'), false);
+  const closedEvent = svg.match(/<g data-field="event" data-variant="plain"[^>]*data-status="closed"[\s\S]*?<\/g>/)?.[0] || "";
+  assert.ok(closedEvent);
+  assert.doesNotMatch(closedEvent, /<rect /);
+  assert.match(closedEvent, /data-field="event-status-icon"[^>]*>✔<\/text>/);
+  assert.match(closedEvent, /20:00 마감 레이드/);
+});
+
+test("일정 미정인 활성 모집을 캘린더 아래 한 행에 표시한다", () => {
+  const posts = [
+    {
+      id: 10,
+      status: "active",
+      createdAt: 2,
+      topic: "보드게임 일정 미정",
+      confirmedStartAt: null,
+    },
+    {
+      id: 11,
+      status: "active",
+      createdAt: 1,
+      topic: "레이드 시간 조율 중",
+      confirmedStartAt: "",
+    },
+    {
+      id: 12,
+      status: "closed",
+      topic: "종료되어 숨김",
+      confirmedStartAt: null,
+    },
+    {
+      id: 13,
+      status: "active",
+      topic: "확정 일정",
+      confirmedStartAt: Date.parse("2026-08-18T20:00:00+09:00"),
+    },
+  ];
+  const model = buildCalendarModel(posts, NOW);
+  const svg = buildCalendarSvg(posts, NOW);
+
+  assert.deepEqual(model.unscheduledPosts.map((post) => post.id), [11, 10]);
+  assert.match(svg, /data-field="unscheduled-section" data-count="2" data-row-count="1"/);
+  assert.equal((svg.match(/data-field="unscheduled-event"/g) || []).length, 2);
+  assert.match(svg, /data-field="unscheduled-event"[^>]*data-post-id="11"/);
+  assert.match(svg, /data-field="unscheduled-event"[^>]*data-post-id="10"/);
+  assert.match(svg, />일정 미정<\/text>/);
+  assert.match(svg, /보드게임 일정 미정/);
+  assert.match(svg, /레이드 시간 조율 중/);
+  assert.ok(Number(svg.match(/^<svg[^>]* height="([\d.]+)"/)?.[1]) > 1_024);
 });
 
 test("SVG는 이모지 글리프를 Twemoji 경로로 삽입한다", () => {
@@ -137,7 +183,7 @@ test("날짜 칸은 전체 일정 수를 표시하고 활성 일정을 먼저 �
   const model = buildCalendarModel(posts, NOW);
   const day = model.days.find((item) => item.dateKey === "2026-08-12");
   const svg = buildCalendarSvg(posts, NOW);
-  const visibleEventIds = [...svg.matchAll(/data-field="event" data-post-id="([^"]+)"/g)].map((match) => match[1]);
+  const visibleEventIds = [...svg.matchAll(/data-field="event"[^>]*data-post-id="([^"]+)"/g)].map((match) => match[1]);
 
   assert.deepEqual(day.events.map((event) => ({ id: event.id, status: event.status })), [
     { id: 3, status: "active" },

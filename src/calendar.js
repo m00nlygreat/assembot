@@ -34,6 +34,16 @@ const EVENT_TOP = 62;
 const EVENT_CHIP_HEIGHT = 36;
 const EVENT_CHIP_GAP = 7;
 const MAX_VISIBLE_EVENTS = 3;
+const UNSCHEDULED_SECTION_HEIGHT = 78;
+const UNSCHEDULED_SECTION_TOP = 18;
+const UNSCHEDULED_LABEL_X = 36;
+const UNSCHEDULED_ITEMS_X = 160;
+const UNSCHEDULED_ITEMS_END = 1_500;
+const UNSCHEDULED_CHIP_HEIGHT = 36;
+const UNSCHEDULED_CHIP_GAP = 8;
+const UNSCHEDULED_CHIP_MIN_WIDTH = 140;
+const UNSCHEDULED_CHIP_MAX_WIDTH = 300;
+const UNSCHEDULED_CHIP_TEXT_LIMIT = 16;
 const DEFAULT_FONT_FAMILY = process.platform === "win32" ? "Malgun Gothic" : "Noto Sans CJK KR";
 const SVG_FONT_FAMILY = process.platform === "win32"
   ? "Malgun Gothic, Segoe UI Emoji, sans-serif"
@@ -54,7 +64,7 @@ const CALENDAR_FONT_FILES = [
 const TWEMOJI_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../node_modules/@twemoji/svg");
 const EMOJI_CACHE = new Map();
 const WEEKDAY_LABELS = ["일", "월", "화", "수", "목", "금", "토"];
-const CLOSED_EVENT_COLOR = ["#293548", "#9aa8b9"];
+const CLOSED_EVENT_TEXT_COLOR = "#9aa8b9";
 const EVENT_COLORS = [
   ["#1b4276", "#5ea1ff"],
   ["#4e2b72", "#ba6cff"],
@@ -73,10 +83,23 @@ export function buildCalendarModel(posts = [], now = Date.now(), timeZoneOrOptio
   const range = resolveCalendarRange({ now, timeZone, ...rangeOptions });
   const nowTimestamp = toTimestamp(now);
   const eventsByDate = new Map(range.days.map((day) => [day.dateKey, []]));
+  const unscheduledPosts = [];
 
   for (const post of posts) {
     if (post?.status === "deleted") continue;
-    if (post?.confirmedStartAt == null || post.confirmedStartAt === "") continue;
+    if (post?.confirmedStartAt == null || post.confirmedStartAt === "") {
+      if (isCalendarPostActive(post, nowTimestamp)) {
+        unscheduledPosts.push({
+          id: post.id,
+          topic: normalizeCalendarText(post.topic, "모집"),
+          active: true,
+          status: "active",
+          icon: "🤘",
+          createdAt: Number.isFinite(Number(post.createdAt)) ? Number(post.createdAt) : null,
+        });
+      }
+      continue;
+    }
     const startAt = Number(post?.confirmedStartAt);
     if (!Number.isFinite(startAt)) continue;
 
@@ -105,8 +128,13 @@ export function buildCalendarModel(posts = [], now = Date.now(), timeZoneOrOptio
       || String(left.topic).localeCompare(String(right.topic)));
   }
 
+  unscheduledPosts.sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0)
+    || Number(left.id) - Number(right.id)
+    || String(left.topic).localeCompare(String(right.topic)));
+
   return {
     ...range,
+    unscheduledPosts,
     days: range.days.map((day) => ({ ...day, events: eventsByDate.get(day.dateKey) })),
     gridDays: range.gridDays.map((day) => ({
       ...day,
@@ -123,7 +151,10 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
   const rangeLabel = escapeXml(formatRangeLabel(model.startKey, model.endKey));
   const rowCount = Math.ceil(model.gridDays.length / 7);
   const gridBottom = GRID_Y + HEADER_HEIGHT + rowCount * CELL_HEIGHT;
-  const calendarHeight = gridBottom + CALENDAR_BOTTOM_MARGIN;
+  const hasUnscheduledPosts = model.unscheduledPosts.length > 0;
+  const calendarHeight = gridBottom
+    + CALENDAR_BOTTOM_MARGIN
+    + (hasUnscheduledPosts ? UNSCHEDULED_SECTION_HEIGHT : 0);
   const frameHeight = gridBottom - FRAME_Y;
   const identity = options.userId
     ? ` data-user-id="${escapeXml(options.userId)}"`
@@ -167,13 +198,20 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
     parts.push(`<g data-field="events" clip-path="url(#${clipId})">`);
     for (const [eventIndex, event] of visibleEvents.entries()) {
       const eventY = y + EVENT_TOP + eventIndex * (EVENT_CHIP_HEIGHT + EVENT_CHIP_GAP);
-      const [fill, accent] = event.active ? EVENT_COLORS[colorIndex(event.id)] : CLOSED_EVENT_COLOR;
+      const accent = event.active ? EVENT_COLORS[colorIndex(event.id)][1] : CLOSED_EVENT_TEXT_COLOR;
       const label = `${event.time} ${event.topic}`;
-      parts.push(`<g data-field="event" data-post-id="${escapeXml(event.id ?? "")}" data-status="${event.status}" data-icon="${escapeXml(event.icon)}">`);
-      parts.push(`<rect x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="${formatNumber(CELL_WIDTH - 30)}" height="${EVENT_CHIP_HEIGHT}" rx="6" fill="${fill}"/>`);
-      parts.push(`<rect data-field="event-bar" data-status="${event.status}" x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="7" height="${EVENT_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
-      parts.push(renderCalendarStatusIcon(event.icon, x + 31, eventY + 24, 18, accent));
-      parts.push(renderCalendarInlineText(truncateCalendarText(label, 18), x + 53, eventY + 24, 16, 600, "#f4f7fb", "event-label"));
+      const variant = event.active ? "chip" : "plain";
+      parts.push(`<g data-field="event" data-variant="${variant}" data-post-id="${escapeXml(event.id ?? "")}" data-status="${event.status}" data-icon="${escapeXml(event.icon)}">`);
+      if (event.active) {
+        const [fill] = EVENT_COLORS[colorIndex(event.id)];
+        parts.push(`<rect x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="${formatNumber(CELL_WIDTH - 30)}" height="${EVENT_CHIP_HEIGHT}" rx="6" fill="${fill}"/>`);
+        parts.push(`<rect data-field="event-bar" data-status="${event.status}" x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="7" height="${EVENT_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
+        parts.push(renderCalendarStatusIcon(event.icon, x + 31, eventY + 24, 18, accent));
+        parts.push(renderCalendarInlineText(truncateCalendarText(label, 18), x + 53, eventY + 24, 16, 600, "#f4f7fb", "event-label"));
+      } else {
+        parts.push(renderCalendarStatusIcon(event.icon, x + 15, eventY + 24, 18, CLOSED_EVENT_TEXT_COLOR));
+        parts.push(renderCalendarInlineText(truncateCalendarText(label, 18), x + 43, eventY + 24, 16, 600, CLOSED_EVENT_TEXT_COLOR, "event-label"));
+      }
       parts.push("</g>");
     }
     parts.push("</g>");
@@ -192,8 +230,89 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
     parts.push(`<line x1="${GRID_X}" y1="${formatNumber(y)}" x2="${formatNumber(GRID_X + GRID_WIDTH)}" y2="${formatNumber(y)}" stroke="#2b3c50" stroke-width="1"/>`);
   }
   parts.push("</g>");
+  if (hasUnscheduledPosts) {
+    parts.push(renderUnscheduledSection(model.unscheduledPosts, gridBottom + UNSCHEDULED_SECTION_TOP));
+  }
   parts.push("</svg>");
   return parts.join("");
+}
+
+function renderUnscheduledSection(posts, y) {
+  const items = planUnscheduledItems(posts, UNSCHEDULED_ITEMS_END - UNSCHEDULED_ITEMS_X);
+  const parts = [
+    `<g data-field="unscheduled-section" data-count="${posts.length}" data-row-count="1" aria-label="일정 미정 모집">`,
+    renderCalendarInlineText("일정 미정", UNSCHEDULED_LABEL_X, y + 24, 22, 800, "#9aafc5", "unscheduled-label"),
+  ];
+  let x = UNSCHEDULED_ITEMS_X;
+
+  for (const item of items) {
+    if (item.summary) {
+      parts.push(`<g data-field="unscheduled-summary" data-count="${item.count}">`);
+      parts.push(renderCalendarInlineText(`외 ${item.count}개`, x, y + 24, 16, 700, "#9aafc5", "unscheduled-summary-label"));
+      parts.push("</g>");
+      x += item.width + UNSCHEDULED_CHIP_GAP;
+      continue;
+    }
+
+    const [fill, accent] = EVENT_COLORS[colorIndex(item.id)];
+    parts.push(`<g data-field="unscheduled-event" data-post-id="${escapeXml(item.id ?? "")}" data-status="active" data-icon="🤘">`);
+    parts.push(`<rect data-field="unscheduled-chip" x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(item.width)}" height="${UNSCHEDULED_CHIP_HEIGHT}" rx="6" fill="${fill}"/>`);
+    parts.push(`<rect data-field="unscheduled-bar" x="${formatNumber(x)}" y="${formatNumber(y)}" width="7" height="${UNSCHEDULED_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
+    parts.push(renderCalendarStatusIcon("🤘", x + 23, y + 24, 18, accent));
+    parts.push(renderCalendarInlineText(item.topic, x + 45, y + 24, 16, 600, "#f4f7fb", "unscheduled-label"));
+    parts.push("</g>");
+    x += item.width + UNSCHEDULED_CHIP_GAP;
+  }
+
+  parts.push("</g>");
+  return parts.join("");
+}
+
+function planUnscheduledItems(posts, maxWidth) {
+  const items = posts.map((post) => {
+    const topic = truncateCalendarText(normalizeCalendarText(post.topic, "모집"), UNSCHEDULED_CHIP_TEXT_LIMIT);
+    const textWidth = estimateCalendarTextWidth(topic, 16);
+    return {
+      id: post.id,
+      topic,
+      width: Math.min(
+        UNSCHEDULED_CHIP_MAX_WIDTH,
+        Math.max(UNSCHEDULED_CHIP_MIN_WIDTH, 14 + 18 + 8 + textWidth + 14),
+      ),
+    };
+  });
+
+  const visible = [];
+  let usedWidth = 0;
+  for (const item of items) {
+    const nextWidth = item.width + (visible.length ? UNSCHEDULED_CHIP_GAP : 0);
+    if (visible.length && usedWidth + nextWidth > maxWidth) break;
+    const fittedItem = visible.length || item.width <= maxWidth
+      ? item
+      : { ...item, width: maxWidth };
+    visible.push(fittedItem);
+    usedWidth += fittedItem.width + (visible.length > 1 ? UNSCHEDULED_CHIP_GAP : 0);
+  }
+
+  while (visible.length < items.length) {
+    const omittedCount = items.length - visible.length;
+    const summaryWidth = Math.min(
+      maxWidth,
+      Math.max(96, estimateCalendarTextWidth(`외 ${omittedCount}개`, 16) + 28),
+    );
+    const summaryGap = visible.length ? UNSCHEDULED_CHIP_GAP : 0;
+    if (usedWidth + summaryGap + summaryWidth <= maxWidth || !visible.length) {
+      return [
+        ...visible,
+        { summary: true, count: omittedCount, width: summaryWidth },
+      ];
+    }
+    const removed = visible.pop();
+    usedWidth -= removed.width;
+    if (visible.length) usedWidth -= UNSCHEDULED_CHIP_GAP;
+  }
+
+  return visible;
 }
 
 function normalizeCalendarOptions(timeZoneOrOptions) {

@@ -98,8 +98,17 @@ test("HTTP 서버는 기존 서버 SVG 경로와 서버명 레이블을 제공�
 test("HTTP 서버는 PNG와 실시간 ICS를 제공한다", async () => {
   let posts = [];
   await withServer(posts, async (baseUrl) => {
+    posts.push({
+      id: 3,
+      status: "active",
+      confirmedStartAt: null,
+      topic: "일정 미정",
+    });
     const emptyIcs = await (await fetch(`${baseUrl}/cal/u${USER_ID}.ics`)).text();
     assert.equal((emptyIcs.match(/BEGIN:VEVENT/g) || []).length, 0);
+
+    const unscheduledSvg = await (await fetch(`${baseUrl}/cal/u${USER_ID}.svg`)).text();
+    assert.match(unscheduledSvg, /data-field="unscheduled-section" data-count="1"/);
 
     posts.push({
       id: 2,
@@ -113,6 +122,7 @@ test("HTTP 서버는 PNG와 실시간 ICS를 제공한다", async () => {
     assert.match(icsResponse.headers.get("content-type"), /^text\/calendar/);
     assert.equal(icsResponse.headers.get("content-disposition"), `attachment; filename="assembot-u${USER_ID}.ics"`);
     assert.match(ics, /SUMMARY:보드게임/);
+    assert.doesNotMatch(ics, /일정 미정/);
 
     const pngResponse = await fetch(`${baseUrl}/cal/u${USER_ID}.png`);
     const png = Buffer.from(await pngResponse.arrayBuffer());
@@ -121,7 +131,7 @@ test("HTTP 서버는 PNG와 실시간 ICS를 제공한다", async () => {
     assert.equal(pngResponse.headers.get("content-disposition"), `inline; filename="assembot-u${USER_ID}.png"`);
     assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
     assert.equal(png.readUInt32BE(16), 3_072);
-    assert.equal(png.readUInt32BE(20), 2_048);
+    assert.equal(png.readUInt32BE(20), 2_204);
   });
 });
 

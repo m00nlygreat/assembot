@@ -215,7 +215,7 @@ test("유저 캘린더 조회는 작성·참가한 활성 및 마감 모집을 �
   });
   store.addParticipant(joinedActiveId, userId);
 
-  store.createPartyPost({
+  const userUnscheduledId = store.createPartyPost({
     guildId: "guild-a",
     channelId: "channel",
     authorId: "author",
@@ -225,6 +225,7 @@ test("유저 캘린더 조회는 작성·참가한 활성 및 마감 모집을 �
     expiresAt: now + 60_000,
     expiryEnabled: true,
   });
+  store.addParticipant(userUnscheduledId, userId);
 
   const joinedClosedId = store.createPartyPost({
     guildId: "guild-b",
@@ -267,6 +268,10 @@ test("유저 캘린더 조회는 작성·참가한 활성 및 마감 모집을 �
     store.listUserConfirmedPosts(userId).map((post) => post.id),
     [joinedActiveId, joinedClosedId, authoredId],
   );
+  assert.deepEqual(
+    store.listUserConfirmedPosts(userId, { now, includeUnscheduled: true }).map((post) => post.id),
+    [joinedActiveId, joinedClosedId, authoredId, userUnscheduledId],
+  );
 }));
 
 test("서버 캘린더 조회는 해당 서버의 활성 및 마감 확정 모집을 반환한다", () => withStore((store) => {
@@ -304,7 +309,7 @@ test("서버 캘린더 조회는 해당 서버의 활성 및 마감 확정 모�
     expiresAt: Date.now() + 60_000,
     expiryEnabled: true,
   });
-  store.createPartyPost({
+  const unscheduledId = store.createPartyPost({
     guildId: "calendar-guild",
     channelId: "channel",
     authorId: "author",
@@ -318,6 +323,10 @@ test("서버 캘린더 조회는 해당 서버의 활성 및 마감 확정 모�
   assert.deepEqual(
     store.listGuildConfirmedPosts("calendar-guild").map((post) => post.id),
     [activeId, closedId],
+  );
+  assert.deepEqual(
+    store.listGuildConfirmedPosts("calendar-guild", { includeUnscheduled: true }).map((post) => post.id),
+    [activeId, closedId, unscheduledId],
   );
 }));
 

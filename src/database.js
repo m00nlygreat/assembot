@@ -680,7 +680,7 @@ export class Store {
   listGuildConfirmedPosts(guildId, options = {}) {
     const query = buildCalendarQueryOptions(options);
     const statusFilter = buildCalendarStatusFilter(query.status, query.now);
-    return this.db
+    const scheduledPosts = this.db
       .prepare(`
         SELECT * FROM party_posts
         WHERE guild_id = ?
@@ -691,13 +691,28 @@ export class Store {
       `)
       .all(guildId, query.startAt, query.endAt, ...statusFilter.args)
       .map(normalizePost);
+
+    if (!options.includeUnscheduled || query.status === "closed") return scheduledPosts;
+
+    const unscheduledPosts = this.db
+      .prepare(`
+        SELECT * FROM party_posts
+        WHERE guild_id = ?
+          AND status = 'active'
+          AND confirmed_start_at IS NULL
+          AND (expiry_enabled = 0 OR expires_at > ?)
+        ORDER BY created_at ASC, id ASC
+      `)
+      .all(guildId, query.now)
+      .map(normalizePost);
+    return [...scheduledPosts, ...unscheduledPosts];
   }
 
   listUserConfirmedPosts(userId, options = {}) {
     const query = buildCalendarQueryOptions(options);
     const statusFilter = buildCalendarStatusFilter(query.status, query.now);
     const rangeSql = "confirmed_start_at >= ? AND confirmed_start_at < ?";
-    return this.db
+    const scheduledPosts = this.db
       .prepare(`
         SELECT * FROM party_posts
         WHERE ${rangeSql}
@@ -724,6 +739,29 @@ export class Store {
         ...statusFilter.args,
       )
       .map(normalizePost);
+
+    if (!options.includeUnscheduled || query.status === "closed") return scheduledPosts;
+
+    const unscheduledPosts = this.db
+      .prepare(`
+        SELECT party_posts.*
+        FROM party_posts
+        WHERE party_posts.confirmed_start_at IS NULL
+          AND party_posts.status = 'active'
+          AND (party_posts.expiry_enabled = 0 OR party_posts.expires_at > ?)
+          AND (
+            party_posts.author_id = ?
+            OR EXISTS (
+              SELECT 1 FROM participants
+              WHERE participants.post_id = party_posts.id
+                AND participants.user_id = ?
+            )
+          )
+        ORDER BY party_posts.created_at ASC, party_posts.id ASC
+      `)
+      .all(query.now, userId, userId)
+      .map(normalizePost);
+    return [...scheduledPosts, ...unscheduledPosts];
   }
 
   listActivePostsWithoutExpiry() {
