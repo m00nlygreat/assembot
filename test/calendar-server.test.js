@@ -131,7 +131,7 @@ test("HTTP 서버는 PNG와 실시간 ICS를 제공한다", async () => {
     assert.equal(pngResponse.headers.get("content-disposition"), `inline; filename="assembot-u${USER_ID}.png"`);
     assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
     assert.equal(png.readUInt32BE(16), 3_072);
-    assert.equal(png.readUInt32BE(20), 2_204);
+    assert.equal(png.readUInt32BE(20), 2_252);
   });
 });
 

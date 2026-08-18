@@ -115,13 +115,14 @@ test("SVG는 활성 모집만 카드와 막대로 표시하고 마감 모집은 
   assert.match(closedEvent, /20:00 마감 레이드/);
 });
 
-test("일정 미정인 활성 모집을 캘린더 아래 한 행에 표시한다", () => {
+test("일정 미정인 활성 모집을 캘린더 아래에 표시한다", () => {
   const posts = [
     {
       id: 10,
       status: "active",
       createdAt: 2,
       topic: "보드게임 일정 미정",
+      eventTime: "이번 주 토요일 오후 10시",
       confirmedStartAt: null,
     },
     {
@@ -129,6 +130,7 @@ test("일정 미정인 활성 모집을 캘린더 아래 한 행에 표시한다
       status: "active",
       createdAt: 1,
       topic: "레이드 시간 조율 중",
+      eventTime: "일정 조율 중",
       confirmedStartAt: "",
     },
     {
@@ -155,6 +157,8 @@ test("일정 미정인 활성 모집을 캘린더 아래 한 행에 표시한다
   assert.match(svg, />일정 미정<\/text>/);
   assert.match(svg, /보드게임 일정 미정/);
   assert.match(svg, /레이드 시간 조율 중/);
+  assert.match(svg, /data-field="unscheduled-event-time"[^>]*>이번 주 토요일 오후 10시<\/text>/);
+  assert.match(svg, /data-field="unscheduled-event-time"[^>]*>일정 조율 중<\/text>/);
   assert.ok(Number(svg.match(/^<svg[^>]* height="([\d.]+)"/)?.[1]) > 1_024);
 });
 

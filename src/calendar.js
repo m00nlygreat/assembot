@@ -39,11 +39,12 @@ const UNSCHEDULED_SECTION_BOTTOM_MARGIN = 24;
 const UNSCHEDULED_LABEL_X = 36;
 const UNSCHEDULED_ITEMS_X = 160;
 const UNSCHEDULED_ITEMS_END = 1_500;
-const UNSCHEDULED_CHIP_HEIGHT = 36;
+const UNSCHEDULED_CHIP_HEIGHT = 60;
 const UNSCHEDULED_CHIP_GAP = 8;
-const UNSCHEDULED_CHIP_MIN_WIDTH = 140;
-const UNSCHEDULED_CHIP_MAX_WIDTH = 300;
-const UNSCHEDULED_CHIP_TEXT_LIMIT = 16;
+const UNSCHEDULED_CHIP_MIN_WIDTH = 180;
+const UNSCHEDULED_CHIP_MAX_WIDTH = 380;
+const UNSCHEDULED_TOPIC_TEXT_LIMIT = 16;
+const UNSCHEDULED_EVENT_TIME_TEXT_LIMIT = 24;
 const DEFAULT_FONT_FAMILY = process.platform === "win32" ? "Malgun Gothic" : "Noto Sans CJK KR";
 const SVG_FONT_FAMILY = process.platform === "win32"
   ? "Malgun Gothic, Segoe UI Emoji, sans-serif"
@@ -92,6 +93,7 @@ export function buildCalendarModel(posts = [], now = Date.now(), timeZoneOrOptio
         unscheduledPosts.push({
           id: post.id,
           topic: normalizeCalendarText(post.topic, "모집"),
+          eventTime: normalizeCalendarText(post.eventTime, "일시 미정"),
           active: true,
           status: "active",
           icon: "🤘",
@@ -261,8 +263,9 @@ function renderUnscheduledSection(posts, rows, y) {
       parts.push(`<g data-field="unscheduled-event" data-post-id="${escapeXml(item.id ?? "")}" data-status="active" data-icon="🤘">`);
       parts.push(`<rect data-field="unscheduled-chip" x="${formatNumber(x)}" y="${formatNumber(rowY)}" width="${formatNumber(item.width)}" height="${UNSCHEDULED_CHIP_HEIGHT}" rx="6" fill="${fill}"/>`);
       parts.push(`<rect data-field="unscheduled-bar" x="${formatNumber(x)}" y="${formatNumber(rowY)}" width="7" height="${UNSCHEDULED_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
-      parts.push(renderCalendarStatusIcon("🤘", x + 23, rowY + 24, 18, accent));
-      parts.push(renderCalendarInlineText(item.topic, x + 45, rowY + 24, 16, 600, "#f4f7fb", "unscheduled-label"));
+      parts.push(renderCalendarStatusIcon("🤘", x + 23, rowY + 30, 18, accent));
+      parts.push(renderCalendarInlineText(item.topic, x + 45, rowY + 22, 15, 700, "#f4f7fb", "unscheduled-topic"));
+      parts.push(renderCalendarInlineText(item.eventTime, x + 45, rowY + 45, 13, 500, "#d7e2ef", "unscheduled-event-time"));
       parts.push("</g>");
       x += item.width + UNSCHEDULED_CHIP_GAP;
     }
@@ -274,11 +277,16 @@ function renderUnscheduledSection(posts, rows, y) {
 
 function planUnscheduledRows(posts, maxWidth) {
   const items = posts.map((post) => {
-    const topic = truncateCalendarText(normalizeCalendarText(post.topic, "모집"), UNSCHEDULED_CHIP_TEXT_LIMIT);
-    const textWidth = estimateCalendarTextWidth(topic, 16);
+    const topic = truncateCalendarText(normalizeCalendarText(post.topic, "모집"), UNSCHEDULED_TOPIC_TEXT_LIMIT);
+    const eventTime = truncateCalendarText(normalizeCalendarText(post.eventTime, "일시 미정"), UNSCHEDULED_EVENT_TIME_TEXT_LIMIT);
+    const textWidth = Math.max(
+      estimateCalendarTextWidth(topic, 15),
+      estimateCalendarTextWidth(eventTime, 13),
+    );
     return {
       id: post.id,
       topic,
+      eventTime,
       width: Math.min(
         UNSCHEDULED_CHIP_MAX_WIDTH,
         Math.max(UNSCHEDULED_CHIP_MIN_WIDTH, 14 + 18 + 8 + textWidth + 14),
