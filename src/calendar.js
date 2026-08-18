@@ -128,8 +128,8 @@ export function buildCalendarModel(posts = [], now = Date.now(), timeZoneOrOptio
       || String(left.topic).localeCompare(String(right.topic)));
   }
 
-  unscheduledPosts.sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0)
-    || Number(left.id) - Number(right.id)
+  unscheduledPosts.sort((left, right) => (right.createdAt ?? 0) - (left.createdAt ?? 0)
+    || Number(right.id) - Number(left.id)
     || String(left.topic).localeCompare(String(right.topic)));
 
   return {

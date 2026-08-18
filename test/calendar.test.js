@@ -147,7 +147,7 @@ test("일정 미정인 활성 모집을 캘린더 아래 한 행에 표시한다
   const model = buildCalendarModel(posts, NOW);
   const svg = buildCalendarSvg(posts, NOW);
 
-  assert.deepEqual(model.unscheduledPosts.map((post) => post.id), [11, 10]);
+  assert.deepEqual(model.unscheduledPosts.map((post) => post.id), [10, 11]);
   assert.match(svg, /data-field="unscheduled-section" data-count="2" data-row-count="1"/);
   assert.equal((svg.match(/data-field="unscheduled-event"/g) || []).length, 2);
   assert.match(svg, /data-field="unscheduled-event"[^>]*data-post-id="11"/);
