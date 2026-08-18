@@ -1,5 +1,6 @@
 import {
   Client,
+  ActivityType,
   Events,
   GatewayIntentBits,
   MessageType,
@@ -94,6 +95,7 @@ let shutdownPromise = null;
 
 client.once(Events.ClientReady, (readyClient) => {
   console.log(`Logged in as ${readyClient.user.tag}.`);
+  readyClient.user.setActivity(config.botStatus, { type: ActivityType.Playing });
   expiryJobInterval = setInterval(() => {
     void processExpiryJobs().catch((error) => console.error("expiry_jobs_failed", error));
   }, EXPIRED_POST_CHECK_MS);

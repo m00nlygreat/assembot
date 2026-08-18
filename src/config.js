@@ -2,6 +2,7 @@ import "dotenv/config";
 import path from "node:path";
 
 export const DEFAULT_HTTP_PORT = 3_000;
+export const DEFAULT_BOT_STATUS = "파티 모집을 도와드려요";
 
 export function loadConfig() {
   const token = process.env.DISCORD_TOKEN;
@@ -12,6 +13,7 @@ export function loadConfig() {
     clientId,
     geminiApiKey: process.env.GEMINI_API_KEY,
     discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL,
+    botStatus: process.env.BOT_STATUS?.trim() || DEFAULT_BOT_STATUS,
     databasePath: path.resolve(process.env.DATABASE_PATH || "./data/assembot.sqlite"),
     httpPort: parseHttpPort(process.env.HTTP_PORT),
   };

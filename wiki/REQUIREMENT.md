@@ -190,7 +190,7 @@ usage: "요구사항을 정리하거나 갱신할 때 함께 관리한다. 원�
 - 확정 시작·종료는 하나의 SQLite 트랜잭션에서 함께 저장하며, 성공할 때 `content_revision`을 올린다.
 - 기존 DB에는 봇 시작 시 누락된 컬럼과 인덱스를 자동으로 추가하고, 기존 `canceled`·`expired` 상태를 `closed`로 한 번만 변환한다. 별도 수동 마이그레이션 명령은 없다.
 - 주요 동기화 정보는 고정 댓글 ID·고정 상태·콘텐츠 revision·이미지 revision·고정 댓글 revision·실패 백오프다.
-- Node.js 22.5 이상이 필요하다. 필수 환경 변수는 `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`다. 모집 일정 확정과 `/일정` 사용에는 `GEMINI_API_KEY`가 필요하고, `DATABASE_PATH`와 `HTTP_PORT`는 선택 사항이며 기본값은 각각 `./data/assembot.sqlite`, `3000`이다.
+- Node.js 22.5 이상이 필요하다. 필수 환경 변수는 `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`다. 모집 일정 확정과 `/일정` 사용에는 `GEMINI_API_KEY`가 필요하고, `BOT_STATUS`, `DATABASE_PATH`, `HTTP_PORT`는 선택 사항이며 기본값은 각각 `파티 모집을 도와드려요`, `./data/assembot.sqlite`, `3000`이다.
 - 기본 명령 배포는 전역 등록이다. `--guild-id`를 사용하면 특정 서버에 등록한다.
 - 운영 배포는 `.env.live`의 설정으로 전역 명령을 등록하고 `DISCORD_GUILD_ID` 서버의 서버 전용 명령을 제거한다.
 - Docker는 Node 22 기반이며 한글·이모지 글꼴을 설치한다. `./data`를 컨테이너의 `/app/data`에 연결해 SQLite를 보존하고, `HTTP_PORT`를 컨테이너 포트로 공개한다.
