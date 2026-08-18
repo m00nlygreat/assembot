@@ -158,6 +158,26 @@ test("일정 미정인 활성 모집을 캘린더 아래 한 행에 표시한다
   assert.ok(Number(svg.match(/^<svg[^>]* height="([\d.]+)"/)?.[1]) > 1_024);
 });
 
+test("일정 미정 모집은 한 줄 단위로 줄바꿈하고 요약하지 않는다", () => {
+  const posts = Array.from({ length: 8 }, (_, index) => ({
+    id: 100 + index,
+    status: "active",
+    createdAt: index + 1,
+    topic: `아주 긴 미정 모집 제목 ${index + 1}`,
+    confirmedStartAt: null,
+  }));
+  const svg = buildCalendarSvg(posts, NOW);
+  const rowCount = Number(svg.match(/data-field="unscheduled-section"[^>]*data-row-count="(\d+)"/)?.[1]);
+  const chipYs = [...svg.matchAll(/data-field="unscheduled-chip"[^>]* y="([\d.]+)"/g)].map((match) => match[1]);
+
+  assert.ok(rowCount > 1);
+  assert.equal((svg.match(/data-field="unscheduled-event"/g) || []).length, posts.length);
+  assert.equal(svg.includes('data-field="unscheduled-summary"'), false);
+  assert.equal(svg.includes("외 "), false);
+  assert.ok(new Set(chipYs).size > 1);
+  assert.ok(Number(svg.match(/^<svg[^>]* height="([\d.]+)"/)?.[1]) > 1_102);
+});
+
 test("SVG는 이모지 글리프를 Twemoji 경로로 삽입한다", () => {
   const svg = buildCalendarSvg([
     {

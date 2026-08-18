@@ -34,8 +34,8 @@ const EVENT_TOP = 62;
 const EVENT_CHIP_HEIGHT = 36;
 const EVENT_CHIP_GAP = 7;
 const MAX_VISIBLE_EVENTS = 3;
-const UNSCHEDULED_SECTION_HEIGHT = 78;
 const UNSCHEDULED_SECTION_TOP = 18;
+const UNSCHEDULED_SECTION_BOTTOM_MARGIN = 24;
 const UNSCHEDULED_LABEL_X = 36;
 const UNSCHEDULED_ITEMS_X = 160;
 const UNSCHEDULED_ITEMS_END = 1_500;
@@ -152,9 +152,16 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
   const rowCount = Math.ceil(model.gridDays.length / 7);
   const gridBottom = GRID_Y + HEADER_HEIGHT + rowCount * CELL_HEIGHT;
   const hasUnscheduledPosts = model.unscheduledPosts.length > 0;
+  const unscheduledRows = hasUnscheduledPosts
+    ? planUnscheduledRows(model.unscheduledPosts, UNSCHEDULED_ITEMS_END - UNSCHEDULED_ITEMS_X)
+    : [];
+  const unscheduledContentHeight = unscheduledRows.length * UNSCHEDULED_CHIP_HEIGHT
+    + Math.max(0, unscheduledRows.length - 1) * UNSCHEDULED_CHIP_GAP;
   const calendarHeight = gridBottom
     + CALENDAR_BOTTOM_MARGIN
-    + (hasUnscheduledPosts ? UNSCHEDULED_SECTION_HEIGHT : 0);
+    + (hasUnscheduledPosts
+      ? UNSCHEDULED_SECTION_TOP + unscheduledContentHeight + UNSCHEDULED_SECTION_BOTTOM_MARGIN
+      : 0);
   const frameHeight = gridBottom - FRAME_Y;
   const identity = options.userId
     ? ` data-user-id="${escapeXml(options.userId)}"`
@@ -231,44 +238,41 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
   }
   parts.push("</g>");
   if (hasUnscheduledPosts) {
-    parts.push(renderUnscheduledSection(model.unscheduledPosts, gridBottom + UNSCHEDULED_SECTION_TOP));
+    parts.push(renderUnscheduledSection(model.unscheduledPosts, unscheduledRows, gridBottom + UNSCHEDULED_SECTION_TOP));
   }
   parts.push("</svg>");
   return parts.join("");
 }
 
-function renderUnscheduledSection(posts, y) {
-  const items = planUnscheduledItems(posts, UNSCHEDULED_ITEMS_END - UNSCHEDULED_ITEMS_X);
+function renderUnscheduledSection(posts, rows, y) {
   const parts = [
-    `<g data-field="unscheduled-section" data-count="${posts.length}" data-row-count="1" aria-label="일정 미정 모집">`,
-    renderCalendarInlineText("일정 미정", UNSCHEDULED_LABEL_X, y + 24, 22, 800, "#9aafc5", "unscheduled-label"),
+    `<g data-field="unscheduled-section" data-count="${posts.length}" data-row-count="${rows.length}" aria-label="일정 미정 모집">`,
   ];
-  let x = UNSCHEDULED_ITEMS_X;
 
-  for (const item of items) {
-    if (item.summary) {
-      parts.push(`<g data-field="unscheduled-summary" data-count="${item.count}">`);
-      parts.push(renderCalendarInlineText(`외 ${item.count}개`, x, y + 24, 16, 700, "#9aafc5", "unscheduled-summary-label"));
-      parts.push("</g>");
-      x += item.width + UNSCHEDULED_CHIP_GAP;
-      continue;
+  for (const [rowIndex, row] of rows.entries()) {
+    const rowY = y + rowIndex * (UNSCHEDULED_CHIP_HEIGHT + UNSCHEDULED_CHIP_GAP);
+    let x = UNSCHEDULED_ITEMS_X;
+    if (rowIndex === 0) {
+      parts.push(renderCalendarInlineText("일정 미정", UNSCHEDULED_LABEL_X, rowY + 24, 22, 800, "#9aafc5", "unscheduled-label"));
     }
 
-    const [fill, accent] = EVENT_COLORS[colorIndex(item.id)];
-    parts.push(`<g data-field="unscheduled-event" data-post-id="${escapeXml(item.id ?? "")}" data-status="active" data-icon="🤘">`);
-    parts.push(`<rect data-field="unscheduled-chip" x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(item.width)}" height="${UNSCHEDULED_CHIP_HEIGHT}" rx="6" fill="${fill}"/>`);
-    parts.push(`<rect data-field="unscheduled-bar" x="${formatNumber(x)}" y="${formatNumber(y)}" width="7" height="${UNSCHEDULED_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
-    parts.push(renderCalendarStatusIcon("🤘", x + 23, y + 24, 18, accent));
-    parts.push(renderCalendarInlineText(item.topic, x + 45, y + 24, 16, 600, "#f4f7fb", "unscheduled-label"));
-    parts.push("</g>");
-    x += item.width + UNSCHEDULED_CHIP_GAP;
+    for (const item of row) {
+      const [fill, accent] = EVENT_COLORS[colorIndex(item.id)];
+      parts.push(`<g data-field="unscheduled-event" data-post-id="${escapeXml(item.id ?? "")}" data-status="active" data-icon="🤘">`);
+      parts.push(`<rect data-field="unscheduled-chip" x="${formatNumber(x)}" y="${formatNumber(rowY)}" width="${formatNumber(item.width)}" height="${UNSCHEDULED_CHIP_HEIGHT}" rx="6" fill="${fill}"/>`);
+      parts.push(`<rect data-field="unscheduled-bar" x="${formatNumber(x)}" y="${formatNumber(rowY)}" width="7" height="${UNSCHEDULED_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
+      parts.push(renderCalendarStatusIcon("🤘", x + 23, rowY + 24, 18, accent));
+      parts.push(renderCalendarInlineText(item.topic, x + 45, rowY + 24, 16, 600, "#f4f7fb", "unscheduled-label"));
+      parts.push("</g>");
+      x += item.width + UNSCHEDULED_CHIP_GAP;
+    }
   }
 
   parts.push("</g>");
   return parts.join("");
 }
 
-function planUnscheduledItems(posts, maxWidth) {
+function planUnscheduledRows(posts, maxWidth) {
   const items = posts.map((post) => {
     const topic = truncateCalendarText(normalizeCalendarText(post.topic, "모집"), UNSCHEDULED_CHIP_TEXT_LIMIT);
     const textWidth = estimateCalendarTextWidth(topic, 16);
@@ -282,37 +286,23 @@ function planUnscheduledItems(posts, maxWidth) {
     };
   });
 
-  const visible = [];
-  let usedWidth = 0;
+  const rows = [];
+  let row = [];
+  let rowWidth = 0;
   for (const item of items) {
-    const nextWidth = item.width + (visible.length ? UNSCHEDULED_CHIP_GAP : 0);
-    if (visible.length && usedWidth + nextWidth > maxWidth) break;
-    const fittedItem = visible.length || item.width <= maxWidth
-      ? item
-      : { ...item, width: maxWidth };
-    visible.push(fittedItem);
-    usedWidth += fittedItem.width + (visible.length > 1 ? UNSCHEDULED_CHIP_GAP : 0);
-  }
-
-  while (visible.length < items.length) {
-    const omittedCount = items.length - visible.length;
-    const summaryWidth = Math.min(
-      maxWidth,
-      Math.max(96, estimateCalendarTextWidth(`외 ${omittedCount}개`, 16) + 28),
-    );
-    const summaryGap = visible.length ? UNSCHEDULED_CHIP_GAP : 0;
-    if (usedWidth + summaryGap + summaryWidth <= maxWidth || !visible.length) {
-      return [
-        ...visible,
-        { summary: true, count: omittedCount, width: summaryWidth },
-      ];
+    const fittedItem = item.width <= maxWidth ? item : { ...item, width: maxWidth };
+    const nextWidth = fittedItem.width + (row.length ? UNSCHEDULED_CHIP_GAP : 0);
+    if (row.length && rowWidth + nextWidth > maxWidth) {
+      rows.push(row);
+      row = [];
+      rowWidth = 0;
     }
-    const removed = visible.pop();
-    usedWidth -= removed.width;
-    if (visible.length) usedWidth -= UNSCHEDULED_CHIP_GAP;
+    row.push(fittedItem);
+    rowWidth += fittedItem.width + (row.length > 1 ? UNSCHEDULED_CHIP_GAP : 0);
   }
 
-  return visible;
+  if (row.length) rows.push(row);
+  return rows;
 }
 
 function normalizeCalendarOptions(timeZoneOrOptions) {
