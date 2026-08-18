@@ -59,9 +59,12 @@ test("캘린더 상단 레이블은 사용자명 resolver 결과를 사용한다
     const firstBody = await firstResponse.text();
     const secondResponse = await fetch(`${baseUrl}/cal/u${USER_ID}.svg`);
     const secondBody = await secondResponse.text();
+    const icsResponse = await fetch(`${baseUrl}/cal/u${USER_ID}.ics`);
+    const ics = await icsResponse.text();
 
     assert.match(firstBody, /data-field="title"[^>]*>Moon&apos;s Playground</);
     assert.match(secondBody, /data-field="title"[^>]*>Moon&apos;s Playground</);
+    assert.match(ics, /X-WR-CALNAME:Moon's Playground/);
     assert.equal(resolveCount, 1);
   }, async ({ scope, userId }) => {
     assert.equal(scope, "user");

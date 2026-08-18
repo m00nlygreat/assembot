@@ -199,6 +199,7 @@ export async function handleCalendarRequest(request, response, {
     "X-Assembot-Calendar-To": calendarQuery.endKey,
     "X-Assembot-Calendar-Status": calendarQuery.status,
   };
+  const title = await resolveCalendarTitle(route, resolveTitle, titleCache);
 
   if (route.format === "ics") {
     sendResponse(
@@ -209,15 +210,14 @@ export async function handleCalendarRequest(request, response, {
       buildIcsCalendar(
         posts,
         isUserCalendar
-          ? { userId: route.userId, now: requestNow }
-          : { serverId: route.serverId, now: requestNow },
+          ? { userId: route.userId, now: requestNow, title: title || undefined }
+          : { serverId: route.serverId, now: requestNow, title: title || undefined },
       ),
       commonHeaders,
     );
     return;
   }
 
-  const title = await resolveCalendarTitle(route, resolveTitle, titleCache);
   const svg = buildCalendarSvg(posts, requestNow, {
     ...(isUserCalendar ? { userId: route.userId } : { serverId: route.serverId }),
     title: title || undefined,

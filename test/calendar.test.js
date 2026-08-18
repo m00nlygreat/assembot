@@ -261,9 +261,10 @@ test("ICS는 활성·마감 확정 일정마다 VEVENT를 만들고 KST와 특�
       confirmedStartAt: null,
       topic: "확정 없음",
     },
-  ], { userId: USER_ID, now: NOW });
+  ], { userId: USER_ID, now: NOW, title: "달빛 서버" });
 
   assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 2);
+  assert.match(ics, /X-WR-CALNAME:달빛 서버/);
   assert.match(ics, /DTSTART;TZID=Asia\/Seoul:20260822T200000/);
   assert.match(ics, /DTEND;TZID=Asia\/Seoul:20260822T213000/);
   assert.ok(ics.includes("SUMMARY:레이드\\, A\\; B\\\\C"));

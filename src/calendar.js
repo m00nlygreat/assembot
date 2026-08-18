@@ -442,6 +442,7 @@ export function buildIcsCalendar(posts = [], options = {}) {
   const ownerProperty = isUserCalendar ? "X-ASSEMBOT-USER-ID" : "X-ASSEMBOT-SERVER-ID";
   const now = options.now ?? Date.now();
   const timeZone = options.timeZone || CALENDAR_TIME_ZONE;
+  const calendarName = normalizeCalendarText(options.title, "Assembot Calendar");
   const scheduledPosts = posts
     .filter((post) => post?.status !== "deleted")
     .filter((post) => post?.confirmedStartAt != null && post.confirmedStartAt !== "")
@@ -454,7 +455,7 @@ export function buildIcsCalendar(posts = [], options = {}) {
     "PRODID:-//Assembot//Calendar//KO",
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
-    "X-WR-CALNAME:Assembot Calendar",
+    `X-WR-CALNAME:${escapeIcsText(calendarName)}`,
     `X-WR-TIMEZONE:${timeZone}`,
     "BEGIN:VTIMEZONE",
     `TZID:${timeZone}`,
