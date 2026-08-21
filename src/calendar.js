@@ -33,6 +33,7 @@ const CALENDAR_BOTTOM_MARGIN = CALENDAR_HEIGHT - GRID_BOTTOM;
 const EVENT_TOP = 62;
 const EVENT_CHIP_HEIGHT = 36;
 const EVENT_CHIP_GAP = 7;
+const EVENT_SEGMENT_SEPARATOR_WIDTH = 3;
 const MAX_VISIBLE_EVENTS = 3;
 const UNSCHEDULED_SECTION_TOP = 18;
 const UNSCHEDULED_SECTION_BOTTOM_MARGIN = 24;
@@ -118,6 +119,8 @@ export function buildCalendarModel(posts = [], now = Date.now(), timeZoneOrOptio
         : Number.isFinite(Number(post.confirmedEndAt)) ? Number(post.confirmedEndAt) : null,
       time: formatLocalTime(startAt, timeZone),
       topic: normalizeCalendarText(post.topic, "모집"),
+      capacity: normalizeCalendarCapacity(post.capacity),
+      participantCount: normalizeCalendarParticipantCount(post),
       active,
       status: active ? "active" : "closed",
       icon: active ? "🤘" : "✔",
@@ -210,11 +213,20 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
       const accent = event.active ? EVENT_COLORS[colorIndex(event.id)][1] : CLOSED_EVENT_TEXT_COLOR;
       const label = `${event.time} ${event.topic}`;
       const variant = event.active ? "chip" : "plain";
-      parts.push(`<g data-field="event" data-variant="${variant}" data-post-id="${escapeXml(event.id ?? "")}" data-status="${event.status}" data-icon="${escapeXml(event.icon)}">`);
+      parts.push(`<g data-field="event" data-variant="${variant}" data-post-id="${escapeXml(event.id ?? "")}" data-status="${event.status}" data-icon="${escapeXml(event.icon)}" data-capacity="${event.capacity}" data-participant-count="${event.participantCount}">`);
       if (event.active) {
         const [fill] = EVENT_COLORS[colorIndex(event.id)];
-        parts.push(`<rect x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="${formatNumber(CELL_WIDTH - 30)}" height="${EVENT_CHIP_HEIGHT}" rx="6" fill="${fill}"/>`);
-        parts.push(`<rect data-field="event-bar" data-status="${event.status}" x="${formatNumber(x + 15)}" y="${formatNumber(eventY)}" width="7" height="${EVENT_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
+        parts.push(renderCalendarEventBar({
+          x: x + 15,
+          y: eventY,
+          width: CELL_WIDTH - 30,
+          height: EVENT_CHIP_HEIGHT,
+          capacity: event.capacity,
+          participantCount: event.participantCount,
+          fill,
+          accent,
+          id: `${event.id ?? "event"}-${day.dateKey}-${eventIndex}`,
+        }));
         parts.push(renderCalendarStatusIcon(event.icon, x + 31, eventY + 24, 18, accent));
         parts.push(renderCalendarInlineText(truncateCalendarText(label, 18), x + 53, eventY + 24, 16, 600, "#f4f7fb", "event-label"));
       } else {
@@ -368,6 +380,37 @@ function renderCalendarStatusIcon(value, x, baseline, fontSize, fill) {
 
   const size = fontSize;
   return `<svg data-field="event-status-icon" x="${formatNumber(x)}" y="${formatNumber(baseline - size * 0.86)}" width="${size}" height="${size}" viewBox="0 0 36 36">${emoji}</svg>`;
+}
+
+function renderCalendarEventBar({ x, y, width, height, capacity, participantCount, fill, accent, id }) {
+  const segmentCount = normalizeCalendarCapacity(capacity);
+  const visibleParticipantCount = Math.min(
+    segmentCount,
+    normalizeCalendarParticipantCount({ participantCount }),
+  );
+  const segmentWidth = width / segmentCount;
+  const separatorWidth = segmentCount > 1
+    ? Math.min(EVENT_SEGMENT_SEPARATOR_WIDTH, Math.max(1, segmentWidth * 0.16))
+    : 0;
+  const clipId = safeSvgId(`calendar-event-bar-clip-${id}`);
+  const parts = [
+    `<defs><clipPath id="${clipId}"><rect x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(width)}" height="${formatNumber(height)}" rx="6"/></clipPath></defs>`,
+    `<g data-field="event-bar" data-status="active" data-capacity="${segmentCount}" data-participant-count="${normalizeCalendarParticipantCount({ participantCount })}" data-filled-count="${visibleParticipantCount}" clip-path="url(#${clipId})">`,
+    `<rect data-field="event-bar-track" x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(width)}" height="${formatNumber(height)}" fill="${fill}"/>`,
+  ];
+
+  for (let index = 0; index < segmentCount; index += 1) {
+    const segmentX = x + index * segmentWidth;
+    parts.push(`<rect data-field="event-bar-segment" data-index="${index}" data-occupied="${index < visibleParticipantCount}" x="${formatNumber(segmentX)}" y="${formatNumber(y)}" width="${formatNumber(segmentWidth)}" height="${formatNumber(height)}" fill="${index < visibleParticipantCount ? accent : fill}"/>`);
+  }
+
+  for (let index = 1; index < segmentCount; index += 1) {
+    const separatorX = x + index * segmentWidth - separatorWidth / 2;
+    parts.push(`<rect data-field="event-bar-separator" data-index="${index}" x="${formatNumber(separatorX)}" y="${formatNumber(y)}" width="${formatNumber(separatorWidth)}" height="${formatNumber(height)}" fill="#091421"/>`);
+  }
+
+  parts.push("</g>");
+  return parts.join("");
 }
 
 function renderCalendarInlineText(value, x, baseline, fontSize, fontWeight, fill, dataField) {
@@ -538,6 +581,17 @@ export function normalizeCalendarText(value, fallback = "") {
   return normalized || fallback;
 }
 
+function normalizeCalendarCapacity(value) {
+  const capacity = Number(value);
+  return Number.isInteger(capacity) && capacity > 0 ? capacity : 1;
+}
+
+function normalizeCalendarParticipantCount(post) {
+  const value = post?.participantCount ?? (Array.isArray(post?.participants) ? post.participants.length : 0);
+  const count = Number(value);
+  return Number.isInteger(count) && count > 0 ? count : 0;
+}
+
 export function truncateCalendarText(value, maxGraphemes) {
   const text = normalizeCalendarText(value);
   if (maxGraphemes <= 0) return "";
@@ -643,6 +697,12 @@ function foldIcsLine(line) {
 
 function formatNumber(value) {
   return Number(value.toFixed(2)).toString();
+}
+
+function safeSvgId(value) {
+  return String(value ?? "")
+    .replace(/[^A-Za-z0-9_.:-]/g, "-")
+    .replace(/^-+/, "svg-") || "svg-id";
 }
 
 function pad(value) {

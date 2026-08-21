@@ -4,6 +4,14 @@ import { DatabaseSync } from "node:sqlite";
 import { buildCalendarRange } from "./calendar-range.js";
 
 const PARTY_POST_STATUSES = new Set(["active", "closed", "deleted"]);
+const CALENDAR_POST_SELECT = `
+  party_posts.*,
+  (
+    SELECT COUNT(*)
+    FROM participants AS calendar_participants
+    WHERE calendar_participants.post_id = party_posts.id
+  ) AS participant_count
+`;
 
 export class Store {
   constructor(filePath) {
@@ -682,7 +690,8 @@ export class Store {
     const statusFilter = buildCalendarStatusFilter(query.status, query.now);
     const scheduledPosts = this.db
       .prepare(`
-        SELECT * FROM party_posts
+        SELECT ${CALENDAR_POST_SELECT}
+        FROM party_posts
         WHERE guild_id = ?
           AND confirmed_start_at >= ?
           AND confirmed_start_at < ?
@@ -696,7 +705,8 @@ export class Store {
 
     const unscheduledPosts = this.db
       .prepare(`
-        SELECT * FROM party_posts
+        SELECT ${CALENDAR_POST_SELECT}
+        FROM party_posts
         WHERE guild_id = ?
           AND status = 'active'
           AND confirmed_start_at IS NULL
@@ -714,12 +724,13 @@ export class Store {
     const rangeSql = "confirmed_start_at >= ? AND confirmed_start_at < ?";
     const scheduledPosts = this.db
       .prepare(`
-        SELECT * FROM party_posts
+        SELECT ${CALENDAR_POST_SELECT}
+        FROM party_posts
         WHERE ${rangeSql}
           AND author_id = ?
           ${statusFilter.sql}
         UNION
-        SELECT party_posts.*
+        SELECT ${CALENDAR_POST_SELECT}
         FROM party_posts
         INNER JOIN participants
           ON participants.post_id = party_posts.id
@@ -744,7 +755,7 @@ export class Store {
 
     const unscheduledPosts = this.db
       .prepare(`
-        SELECT party_posts.*
+        SELECT ${CALENDAR_POST_SELECT}
         FROM party_posts
         WHERE party_posts.confirmed_start_at IS NULL
           AND party_posts.status = 'active'
@@ -876,6 +887,9 @@ function normalizePost(row) {
     syncFailureCount: row.sync_failure_count,
     syncRetryAt: row.sync_retry_at,
     syncLastError: row.sync_last_error,
+    ...(Object.hasOwn(row, "participant_count")
+      ? { participantCount: Number(row.participant_count) }
+      : {}),
   };
 }
 

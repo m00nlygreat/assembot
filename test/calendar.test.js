@@ -80,6 +80,8 @@ test("SVG는 활성 모집만 카드와 막대로 표시하고 마감 모집은 
     {
       id: 1,
       status: "active",
+      capacity: 5,
+      participantCount: 2,
       confirmedStartAt: Date.parse("2026-08-11T20:00:00+09:00"),
       topic: "A&B <레이드>",
     },
@@ -105,8 +107,13 @@ test("SVG는 활성 모집만 카드와 막대로 표시하고 마감 모집은 
   assert.match(svg, /data-field="event"[^>]*data-variant="chip"[^>]*data-status="active"[^>]*data-icon="🤘"/);
   assert.match(svg, /data-field="event"[^>]*data-variant="plain"[^>]*data-status="closed"[^>]*data-icon="✔"/);
   assert.doesNotMatch(svg, /삭제된 레이드/);
-  const activeBarColor = svg.match(/data-field="event-bar" data-status="active"[^>]*fill="([^"]+)"/)?.[1];
-  assert.ok(activeBarColor);
+  const activeBar = svg.match(/<g data-field="event-bar" data-status="active"[\s\S]*?<\/g>/)?.[0] || "";
+  assert.ok(activeBar);
+  assert.match(activeBar, /data-capacity="5" data-participant-count="2" data-filled-count="2"/);
+  assert.equal((activeBar.match(/data-field="event-bar-segment"/g) || []).length, 5);
+  assert.equal((activeBar.match(/data-occupied="true"/g) || []).length, 2);
+  const segmentWidths = [...activeBar.matchAll(/data-field="event-bar-segment"[^>]*width="([\d.]+)"/g)].map((match) => match[1]);
+  assert.equal(new Set(segmentWidths).size, 1);
   assert.equal(svg.includes('data-field="event-bar" data-status="closed"'), false);
   const closedEvent = svg.match(/<g data-field="event" data-variant="plain"[^>]*data-status="closed"[\s\S]*?<\/g>/)?.[0] || "";
   assert.ok(closedEvent);

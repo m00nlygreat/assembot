@@ -330,6 +330,27 @@ test("서버 캘린더 조회는 해당 서버의 활성 및 마감 확정 모�
   );
 }));
 
+test("캘린더 조회는 모집 정원과 현재 참가자 수를 함께 반환한다", () => withStore((store) => {
+  const postId = store.createPartyPost({
+    guildId: "calendar-guild",
+    channelId: "channel",
+    authorId: "author",
+    topic: "참가 현황 일정",
+    capacity: 5,
+    eventTime: "오늘",
+    confirmedStartAt: Date.parse("2026-08-22T20:00:00+09:00"),
+    expiresAt: Date.now() + 60_000,
+    expiryEnabled: true,
+  });
+  store.addParticipant(postId, "author");
+  store.addParticipant(postId, "participant");
+
+  const [post] = store.listGuildConfirmedPosts("calendar-guild");
+
+  assert.equal(post.capacity, 5);
+  assert.equal(post.participantCount, 2);
+}));
+
 test("캘린더 쿼리는 기본 4주 범위와 상태·사용자 필터를 적용한다", () => withStore((store) => {
   const now = Date.parse("2026-08-16T12:00:00+09:00");
   const createCalendarPost = ({ topic, startAt, authorId = "author", guildId = "calendar-guild" }) => store.createPartyPost({
