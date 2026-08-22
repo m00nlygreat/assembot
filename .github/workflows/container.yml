@@ -77,5 +77,7 @@ jobs:
           script: |
             set -e
             cd ~
+            export PATH="$HOME/.local/bin:$HOME/bin:/usr/local/bin:$PATH"
+            command -v podman-compose
             podman-compose down
             podman-compose up -d --pull always

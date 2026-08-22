@@ -10,6 +10,7 @@ usage: "중요한 결정, 새 사실, 범위 변경, 설계 방향 변경이 생
 ## 2026-08-22
 
 - `main` 푸시 후 컨테이너 이미지 게시가 성공하면 SSH로 배포 서버의 `~`에서 `podman-compose down`과 `podman-compose up -d --pull always`를 실행하는 GitHub Actions 배포 단계를 추가했다. 접속 정보는 `SSH_HOST`, `SSH_USER`, `SSH_PRIVATE_KEY` Secrets만 사용한다.
+- 비대화형 SSH 셸에서도 사용자 설치 경로의 `podman-compose`를 찾을 수 있도록 배포 스크립트에서 `PATH`를 보강하고 실행 파일 경로를 확인한다.
 - 참가·취소 처리에서 SQLite 참가 상태와 연결된 공개 스레드 멤버를 함께 동기화하도록 추가했다. 봇이 다른 사용자를 스레드에서 제거하려면 `Manage Threads` 권한이 필요하다.
 - 캘린더 참가 분절의 채도를 낮춰 일정 텍스트 대비를 높이고, 빈 분절은 더 어둡게 조정했다. 분절 사이 경계 폭도 3px에서 1.5px 이하로 줄였다.
 
