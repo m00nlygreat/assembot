@@ -40,6 +40,7 @@ import {
 } from "./schedule-command.js";
 import { buildPartyPostContent } from "./party-message.js";
 import { createCalendarServer } from "./calendar-server.js";
+import { setThreadMembership } from "./thread-membership.js";
 import {
   buildCreateSetupComponents,
   buildCreateModal,
@@ -789,9 +790,19 @@ async function toggleParticipant(interaction, post) {
   }
 
   store.addParticipant(post.id, interaction.user.id);
+  const threadMembershipSynced = await syncParticipantThreadMembership(
+    post,
+    interaction.user.id,
+    true,
+  );
   await refreshPartyPresentationSafely(post.id);
   await sendPartyThreadMessage(post, `${getParticipantLabel(interaction)}님이 참가했습니다.`);
-  await replyEphemeral(interaction, "참가 처리했습니다.");
+  await replyEphemeral(
+    interaction,
+    threadMembershipSynced
+      ? "참가 처리했습니다."
+      : "참가 처리했습니다. 스레드 참여 처리에 실패했습니다. 잠시 후 다시 시도해 주세요.",
+  );
   await notifyAuthor(
     post,
     buildJoinDmMessage(post, interaction.user.id),
@@ -887,8 +898,18 @@ async function leaveParticipant(interaction, post, reason) {
   }
 
   store.removeParticipant(post.id, interaction.user.id, reason);
+  const threadMembershipSynced = await syncParticipantThreadMembership(
+    post,
+    interaction.user.id,
+    false,
+  );
   await refreshPartyPresentationSafely(post.id);
-  await replyEphemeral(interaction, "참가를 취소했습니다.");
+  await replyEphemeral(
+    interaction,
+    threadMembershipSynced
+      ? "참가를 취소했습니다."
+      : "참가를 취소했습니다. 스레드 나가기 처리에 실패했습니다. 잠시 후 다시 시도해 주세요.",
+  );
   await sendPartyThreadMessage(
     post,
     reason
@@ -1118,6 +1139,27 @@ async function buildPartyCard(snapshot) {
   }));
   const model = createPartyDisplayModel(snapshot.post, snapshot.participants.length);
   return renderPartyCard({ model, participants: candidates, coverImage });
+}
+
+async function syncParticipantThreadMembership(post, userId, joined) {
+  const currentPost = store.getPartyPost(post.id) || post;
+  try {
+    const thread = await ensurePartyThread(currentPost);
+    if (!thread) throw Object.assign(new Error("thread_unavailable"), { code: "thread_unavailable" });
+    await setThreadMembership(thread, userId, joined);
+    return true;
+  } catch (error) {
+    console.error("party_thread_membership_failed", {
+      postId: post.id,
+      guildId: post.guildId,
+      channelId: post.channelId,
+      threadId: currentPost.threadId,
+      userId,
+      action: joined ? "add" : "remove",
+      code: error?.code || error?.name || "unknown",
+    });
+    return false;
+  }
 }
 
 async function resolveParticipantCandidates(post, participants) {

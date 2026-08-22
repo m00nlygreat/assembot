@@ -135,6 +135,7 @@ DB 스키마가 변경된 버전도 별도의 수동 마이그레이션 명령�
 - Embed Links
 - Read Message History
 - Manage Messages
+- Manage Threads
 - Create Public Threads
 - Send Messages in Threads
 - Pin Messages
