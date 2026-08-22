@@ -33,7 +33,7 @@ const CALENDAR_BOTTOM_MARGIN = CALENDAR_HEIGHT - GRID_BOTTOM;
 const EVENT_TOP = 62;
 const EVENT_CHIP_HEIGHT = 36;
 const EVENT_CHIP_GAP = 7;
-const EVENT_SEGMENT_SEPARATOR_WIDTH = 3;
+const EVENT_SEGMENT_SEPARATOR_WIDTH = 1.5;
 const MAX_VISIBLE_EVENTS = 3;
 const UNSCHEDULED_SECTION_TOP = 18;
 const UNSCHEDULED_SECTION_BOTTOM_MARGIN = 24;
@@ -68,12 +68,12 @@ const EMOJI_CACHE = new Map();
 const WEEKDAY_LABELS = ["일", "월", "화", "수", "목", "금", "토"];
 const CLOSED_EVENT_TEXT_COLOR = "#9aa8b9";
 const EVENT_COLORS = [
-  ["#1b4276", "#5ea1ff"],
-  ["#4e2b72", "#ba6cff"],
-  ["#356717", "#92dd2d"],
-  ["#8a5c08", "#ffb000"],
-  ["#155d67", "#42d5df"],
-  ["#7c2f4d", "#ff6f91"],
+  { chip: "#1b4276", participant: "#2f5a9e", vacant: "#102a4a", accent: "#5ea1ff" },
+  { chip: "#4e2b72", participant: "#7546a8", vacant: "#2c1944", accent: "#ba6cff" },
+  { chip: "#356717", participant: "#43791e", vacant: "#203e12", accent: "#92dd2d" },
+  { chip: "#8a5c08", participant: "#926408", vacant: "#533b08", accent: "#ffb000" },
+  { chip: "#155d67", participant: "#237c89", vacant: "#0d3b43", accent: "#42d5df" },
+  { chip: "#7c2f4d", participant: "#a34260", vacant: "#4c2031", accent: "#ff6f91" },
 ];
 
 export function buildCalendarRange(now = Date.now(), timeZone = CALENDAR_TIME_ZONE) {
@@ -210,12 +210,12 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
     parts.push(`<g data-field="events" clip-path="url(#${clipId})">`);
     for (const [eventIndex, event] of visibleEvents.entries()) {
       const eventY = y + EVENT_TOP + eventIndex * (EVENT_CHIP_HEIGHT + EVENT_CHIP_GAP);
-      const accent = event.active ? EVENT_COLORS[colorIndex(event.id)][1] : CLOSED_EVENT_TEXT_COLOR;
+      const palette = EVENT_COLORS[colorIndex(event.id)];
+      const accent = event.active ? palette.accent : CLOSED_EVENT_TEXT_COLOR;
       const label = `${event.time} ${event.topic}`;
       const variant = event.active ? "chip" : "plain";
       parts.push(`<g data-field="event" data-variant="${variant}" data-post-id="${escapeXml(event.id ?? "")}" data-status="${event.status}" data-icon="${escapeXml(event.icon)}" data-capacity="${event.capacity}" data-participant-count="${event.participantCount}">`);
       if (event.active) {
-        const [fill] = EVENT_COLORS[colorIndex(event.id)];
         parts.push(renderCalendarEventBar({
           x: x + 15,
           y: eventY,
@@ -223,8 +223,8 @@ export function buildCalendarSvg(posts = [], now = Date.now(), options = {}) {
           height: EVENT_CHIP_HEIGHT,
           capacity: event.capacity,
           participantCount: event.participantCount,
-          fill,
-          accent,
+          participantFill: palette.participant,
+          vacantFill: palette.vacant,
           id: `${event.id ?? "event"}-${day.dateKey}-${eventIndex}`,
         }));
         parts.push(renderCalendarStatusIcon(event.icon, x + 31, eventY + 24, 18, accent));
@@ -271,11 +271,11 @@ function renderUnscheduledSection(posts, rows, y) {
     }
 
     for (const item of row) {
-      const [fill, accent] = EVENT_COLORS[colorIndex(item.id)];
+      const palette = EVENT_COLORS[colorIndex(item.id)];
       parts.push(`<g data-field="unscheduled-event" data-post-id="${escapeXml(item.id ?? "")}" data-status="active" data-icon="🤘">`);
-      parts.push(`<rect data-field="unscheduled-chip" x="${formatNumber(x)}" y="${formatNumber(rowY)}" width="${formatNumber(item.width)}" height="${UNSCHEDULED_CHIP_HEIGHT}" rx="6" fill="${fill}"/>`);
-      parts.push(`<rect data-field="unscheduled-bar" x="${formatNumber(x)}" y="${formatNumber(rowY)}" width="7" height="${UNSCHEDULED_CHIP_HEIGHT}" rx="3" fill="${accent}"/>`);
-      parts.push(renderCalendarStatusIcon("🤘", x + 23, rowY + 30, 18, accent));
+      parts.push(`<rect data-field="unscheduled-chip" x="${formatNumber(x)}" y="${formatNumber(rowY)}" width="${formatNumber(item.width)}" height="${UNSCHEDULED_CHIP_HEIGHT}" rx="6" fill="${palette.chip}"/>`);
+      parts.push(`<rect data-field="unscheduled-bar" x="${formatNumber(x)}" y="${formatNumber(rowY)}" width="7" height="${UNSCHEDULED_CHIP_HEIGHT}" rx="3" fill="${palette.accent}"/>`);
+      parts.push(renderCalendarStatusIcon("🤘", x + 23, rowY + 30, 18, palette.accent));
       parts.push(renderCalendarInlineText(item.topic, x + 45, rowY + 22, 15, 700, "#f4f7fb", "unscheduled-topic"));
       parts.push(renderCalendarInlineText(item.eventTime, x + 45, rowY + 45, 13, 500, "#d7e2ef", "unscheduled-event-time"));
       parts.push("</g>");
@@ -382,7 +382,7 @@ function renderCalendarStatusIcon(value, x, baseline, fontSize, fill) {
   return `<svg data-field="event-status-icon" x="${formatNumber(x)}" y="${formatNumber(baseline - size * 0.86)}" width="${size}" height="${size}" viewBox="0 0 36 36">${emoji}</svg>`;
 }
 
-function renderCalendarEventBar({ x, y, width, height, capacity, participantCount, fill, accent, id }) {
+function renderCalendarEventBar({ x, y, width, height, capacity, participantCount, participantFill, vacantFill, id }) {
   const segmentCount = normalizeCalendarCapacity(capacity);
   const visibleParticipantCount = Math.min(
     segmentCount,
@@ -390,18 +390,18 @@ function renderCalendarEventBar({ x, y, width, height, capacity, participantCoun
   );
   const segmentWidth = width / segmentCount;
   const separatorWidth = segmentCount > 1
-    ? Math.min(EVENT_SEGMENT_SEPARATOR_WIDTH, Math.max(1, segmentWidth * 0.16))
+    ? Math.min(EVENT_SEGMENT_SEPARATOR_WIDTH, segmentWidth * 0.08)
     : 0;
   const clipId = safeSvgId(`calendar-event-bar-clip-${id}`);
   const parts = [
     `<defs><clipPath id="${clipId}"><rect x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(width)}" height="${formatNumber(height)}" rx="6"/></clipPath></defs>`,
     `<g data-field="event-bar" data-status="active" data-capacity="${segmentCount}" data-participant-count="${normalizeCalendarParticipantCount({ participantCount })}" data-filled-count="${visibleParticipantCount}" clip-path="url(#${clipId})">`,
-    `<rect data-field="event-bar-track" x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(width)}" height="${formatNumber(height)}" fill="${fill}"/>`,
+    `<rect data-field="event-bar-track" x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(width)}" height="${formatNumber(height)}" fill="${vacantFill}"/>`,
   ];
 
   for (let index = 0; index < segmentCount; index += 1) {
     const segmentX = x + index * segmentWidth;
-    parts.push(`<rect data-field="event-bar-segment" data-index="${index}" data-occupied="${index < visibleParticipantCount}" x="${formatNumber(segmentX)}" y="${formatNumber(y)}" width="${formatNumber(segmentWidth)}" height="${formatNumber(height)}" fill="${index < visibleParticipantCount ? accent : fill}"/>`);
+    parts.push(`<rect data-field="event-bar-segment" data-index="${index}" data-occupied="${index < visibleParticipantCount}" x="${formatNumber(segmentX)}" y="${formatNumber(y)}" width="${formatNumber(segmentWidth)}" height="${formatNumber(height)}" fill="${index < visibleParticipantCount ? participantFill : vacantFill}"/>`);
   }
 
   for (let index = 1; index < segmentCount; index += 1) {

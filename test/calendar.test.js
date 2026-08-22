@@ -114,6 +114,13 @@ test("SVG는 활성 모집만 카드와 막대로 표시하고 마감 모집은 
   assert.equal((activeBar.match(/data-occupied="true"/g) || []).length, 2);
   const segmentWidths = [...activeBar.matchAll(/data-field="event-bar-segment"[^>]*width="([\d.]+)"/g)].map((match) => match[1]);
   assert.equal(new Set(segmentWidths).size, 1);
+  const occupiedColors = [...activeBar.matchAll(/data-field="event-bar-segment"[^>]*data-occupied="true"[^>]*fill="([^"]+)"/g)].map((match) => match[1]);
+  const vacantColors = [...activeBar.matchAll(/data-field="event-bar-segment"[^>]*data-occupied="false"[^>]*fill="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(new Set(occupiedColors).size, 1);
+  assert.equal(new Set(vacantColors).size, 1);
+  assert.notEqual(occupiedColors[0], vacantColors[0]);
+  const separatorWidths = [...activeBar.matchAll(/data-field="event-bar-separator"[^>]*width="([\d.]+)"/g)].map((match) => Number(match[1]));
+  assert.ok(separatorWidths.every((width) => width <= 1.5));
   assert.equal(svg.includes('data-field="event-bar" data-status="closed"'), false);
   const closedEvent = svg.match(/<g data-field="event" data-variant="plain"[^>]*data-status="closed"[\s\S]*?<\/g>/)?.[0] || "";
   assert.ok(closedEvent);
