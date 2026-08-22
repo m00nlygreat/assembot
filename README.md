@@ -117,6 +117,18 @@ docker compose up -d --build
 docker compose run --rm bot npm run deploy:commands -- --guild-id 123456789012345678
 ```
 
+## GitHub Actions 배포
+
+`main` 브랜치에 푸시하면 컨테이너 이미지 빌드·게시가 성공한 뒤 SSH로 배포 서버에 접속해 다음 명령을 실행합니다.
+
+```bash
+cd ~
+podman-compose down
+podman-compose up -d --pull always
+```
+
+저장소의 GitHub Actions Secrets에 `SSH_HOST`, `SSH_USER`, `SSH_PRIVATE_KEY`를 등록해야 합니다. 서버의 `~`에는 `podman-compose` 파일과 실행에 필요한 `.env`가 있어야 합니다.
+
 공개 컨테이너 이미지를 직접 사용할 수도 있습니다.
 
 ```bash
