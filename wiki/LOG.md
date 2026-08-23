@@ -7,6 +7,10 @@ usage: "중요한 결정, 새 사실, 범위 변경, 설계 방향 변경이 생
 
 프로젝트 관련 중대 결정사항, 새로 알아낸 사실, 방향 변경을 시간순으로 기록한다.
 
+## 2026-08-23
+
+- Discord의 `RECIPIENT_ADD` 스레드 시스템 메시지는 API상 삭제할 수 없다는 사실을 확인했다. 참가자 추가는 사용자 멘션이 포함된 임시 메시지를 전송한 뒤 즉시 삭제하는 방식으로 바꿔 해당 시스템 메시지가 생성되지 않게 했다.
+
 ## 2026-08-22
 
 - `main` 푸시 후 컨테이너 이미지 게시가 성공하면 SSH로 배포 서버의 `~`에서 `podman-compose down`과 `podman-compose up -d --pull always`를 실행하는 GitHub Actions 배포 단계를 추가했다. 접속 정보는 `SSH_HOST`, `SSH_USER`, `SSH_PRIVATE_KEY` Secrets만 사용한다.
