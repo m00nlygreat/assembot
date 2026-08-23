@@ -69,32 +69,22 @@ test("보관된 스레드에 참가자를 추가하기 전에 스레드를 다�
   ]);
 });
 
-test("참가 취소는 해당 사용자를 스레드에서 제거한다", async () => {
+test("참가 취소는 스레드 멤버를 유지해 제거 시스템 메시지를 만들지 않는다", async () => {
   const calls = [];
   const thread = {
-    archived: false,
+    archived: true,
+    async setArchived(value) {
+      calls.push(["setArchived", value]);
+    },
     members: {
       async remove(userId) {
         calls.push(["remove", userId]);
-        return userId;
+        throw new Error("should_not_remove_thread_member");
       },
     },
   };
 
   await setThreadMembership(thread, "user-2", false);
 
-  assert.deepEqual(calls, [["remove", "user-2"]]);
-});
-
-test("이미 스레드에 없는 참가자의 취소는 성공으로 처리한다", async () => {
-  const thread = {
-    archived: false,
-    members: {
-      async remove() {
-        throw Object.assign(new Error("unknown_member"), { code: 10_007 });
-      },
-    },
-  };
-
-  await assert.doesNotReject(() => setThreadMembership(thread, "user-3", false));
+  assert.deepEqual(calls, []);
 });

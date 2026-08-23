@@ -1,5 +1,3 @@
-const UNKNOWN_MEMBER_ERROR_CODE = 10_007;
-
 async function addThreadMemberWithoutSystemMessage(thread, userId) {
   // Discord's RECIPIENT_ADD system message cannot be deleted. A user mention
   // adds the user to the thread automatically, so remove the temporary message instead.
@@ -12,7 +10,17 @@ async function addThreadMemberWithoutSystemMessage(thread, userId) {
 }
 
 export async function setThreadMembership(thread, userId, joined) {
-  if (!thread?.members) {
+  if (!thread) {
+    throw Object.assign(new Error("thread_members_unavailable"), {
+      code: "thread_members_unavailable",
+    });
+  }
+
+  // Cancelling participation only changes the stored participant state. Keeping
+  // the Discord thread membership avoids the undeletable RECIPIENT_REMOVE message.
+  if (!joined) return userId;
+
+  if (!thread.members) {
     throw Object.assign(new Error("thread_members_unavailable"), {
       code: "thread_members_unavailable",
     });
@@ -20,12 +28,5 @@ export async function setThreadMembership(thread, userId, joined) {
 
   if (thread.archived) await thread.setArchived(false);
 
-  try {
-    return joined
-      ? await addThreadMemberWithoutSystemMessage(thread, userId)
-      : await thread.members.remove(userId);
-  } catch (error) {
-    if (!joined && Number(error?.code) === UNKNOWN_MEMBER_ERROR_CODE) return userId;
-    throw error;
-  }
+  return addThreadMemberWithoutSystemMessage(thread, userId);
 }
