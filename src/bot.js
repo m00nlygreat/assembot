@@ -1446,6 +1446,7 @@ async function createPartyThread(message, post) {
   const existingThread = message.thread || null;
   if (existingThread) {
     store.attachThread(post.id, existingThread.id);
+    await syncParticipantThreadMembership(post, post.authorId, true);
     return existingThread;
   }
 
@@ -1456,6 +1457,7 @@ async function createPartyThread(message, post) {
 
   if (thread) {
     store.attachThread(post.id, thread.id);
+    await syncParticipantThreadMembership(post, post.authorId, true);
     await deleteThreadCreatedSystemMessage(message.channel, thread);
   }
 
