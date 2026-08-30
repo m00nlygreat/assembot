@@ -6,7 +6,7 @@ const USER_ID = "123456789012345678";
 const SERVER_ID = "1274743850191290542";
 const NOW = Date.parse("2026-08-16T12:00:00+09:00");
 
-async function withServer(posts, callback, resolveTitle = null) {
+async function withServer(posts, callback, resolveTitle = null, runQuery = () => []) {
   const store = {
     listUserConfirmedPosts(userId) {
       assert.equal(userId, USER_ID);
@@ -15,6 +15,9 @@ async function withServer(posts, callback, resolveTitle = null) {
     listGuildConfirmedPosts(serverId) {
       assert.equal(serverId, SERVER_ID);
       return posts;
+    },
+    executeQuery(query) {
+      return runQuery(query);
     },
   };
   const calendarServer = createCalendarServer({
@@ -192,5 +195,34 @@ test("HTTP 서버는 잘못된 사용자 ID와 경로를 구분해 거절한다"
     assert.equal(unsupportedMethod.status, 405);
     assert.equal(unsupportedMethod.headers.get("allow"), "GET, HEAD");
     assert.equal(unsupportedMethod.headers.get("content-disposition"), null);
+  });
+});
+
+test("HTTP 서버는 query 파라미터를 그대로 실행하고 JSON 결과를 반환한다", async () => {
+  let executedQuery;
+  await withServer([], async (baseUrl) => {
+    const query = "SELECT topic FROM party_posts WHERE guild_id = 'guild-1'";
+    const response = await fetch(`${baseUrl}/query?query=${encodeURIComponent(query)}`);
+
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type"), /^application\/json/);
+    assert.deepEqual(await response.json(), [{ topic: "레이드" }]);
+  }, null, (query) => {
+    executedQuery = query;
+    return [{ topic: "레이드" }];
+  });
+  assert.equal(executedQuery, "SELECT topic FROM party_posts WHERE guild_id = 'guild-1'");
+});
+
+test("HTTP 서버는 query가 없거나 SQL 실행에 실패하면 400을 반환한다", async () => {
+  await withServer([], async (baseUrl) => {
+    const missingQuery = await fetch(`${baseUrl}/query`);
+    assert.equal(missingQuery.status, 400);
+
+    const invalidQuery = await fetch(`${baseUrl}/query?QUERY=${encodeURIComponent("SELECT")}`);
+    assert.equal(invalidQuery.status, 400);
+    assert.deepEqual(await invalidQuery.json(), { error: "invalid query" });
+  }, null, () => {
+    throw new Error("invalid query");
   });
 });

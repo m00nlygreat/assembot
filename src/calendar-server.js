@@ -14,6 +14,7 @@ export const CALENDAR_MAX_RANGE_DAYS = 62;
 export const CALENDAR_STATUS_VALUES = ["all", "active", "closed"];
 const CALENDAR_TITLE_CACHE_TTL_MS = 5 * 60 * 1_000;
 const SNOWFLAKE_PATTERN = /^\d{17,20}$/;
+const QUERY_ROUTE = "/query";
 const USER_CALENDAR_ROUTE_PATTERN = /^\/cal\/u([^/]+)\.(svg|png|ics)$/;
 const SERVER_CALENDAR_ROUTE_PATTERN = /^\/cal\/([^/]+)\.(svg|png|ics)$/;
 
@@ -78,8 +79,8 @@ export function createCalendarServer({
 
   const server = http.createServer((request, response) => {
     void handleCalendarRequest(request, response, { store, now, resolveTitle, titleCache }).catch((error) => {
-      console.error("calendar_request_failed", error);
-      sendResponse(response, request.method, 500, "text/plain; charset=utf-8", "캘린더를 생성하지 못했습니다.\n");
+      console.error("http_request_failed", error);
+      sendResponse(response, request.method, 500, "text/plain; charset=utf-8", "요청을 처리하지 못했습니다.\n");
     });
   });
   let startPromise = null;
@@ -144,6 +145,11 @@ export async function handleCalendarRequest(request, response, {
     url = new URL(request.url || "/", "http://assembot.local");
   } catch {
     sendResponse(response, request.method, 400, "text/plain; charset=utf-8", "잘못된 요청 경로입니다.\n");
+    return;
+  }
+
+  if (url.pathname === QUERY_ROUTE) {
+    await handleQueryRequest(request, response, { store, url });
     return;
   }
 
@@ -231,11 +237,54 @@ export async function handleCalendarRequest(request, response, {
   sendResponse(response, request.method, 200, "image/png", renderCalendarPng(svg), commonHeaders);
 }
 
+export function handleQueryRequest(request, response, { store, url = null } = {}) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    sendResponse(response, request.method, 405, "text/plain; charset=utf-8", "GET 요청만 지원합니다.\n", {
+      Allow: "GET, HEAD",
+    });
+    return;
+  }
+
+  if (!store || typeof store.executeQuery !== "function") {
+    throw new Error("Query handler requires a compatible store");
+  }
+
+  const parsedUrl = url || new URL(request.url || "/", "http://assembot.local");
+  let query;
+  try {
+    query = readQueryParameter(parsedUrl.searchParams);
+  } catch (error) {
+    sendResponse(response, request.method, 400, "text/plain; charset=utf-8", `${error.message}\n`);
+    return;
+  }
+
+  if (!query) {
+    sendResponse(response, request.method, 400, "text/plain; charset=utf-8", "query 파라미터가 필요합니다.\n");
+    return;
+  }
+
+  try {
+    const result = store.executeQuery(query);
+    sendJsonResponse(response, request.method, 200, result);
+  } catch (error) {
+    console.error("query_request_failed", { query, error });
+    sendJsonResponse(response, request.method, 400, { error: error.message || "쿼리를 실행하지 못했습니다." });
+  }
+}
+
 function readSingleQueryValue(searchParams, name) {
   const values = searchParams.getAll(name);
   if (values.length > 1) throw new RangeError(`${name} may be specified only once`);
   const value = values[0]?.trim();
   return value || null;
+}
+
+function readQueryParameter(searchParams) {
+  const values = [...searchParams.entries()]
+    .filter(([name]) => name.toLowerCase() === "query")
+    .map(([, value]) => value);
+  if (values.length > 1) throw new RangeError("query may be specified only once");
+  return values[0]?.trim() ? values[0] : null;
 }
 
 async function resolveCalendarTitle(route, resolveTitle, titleCache) {
@@ -274,4 +323,18 @@ function sendResponse(response, method, statusCode, contentType, body, headers =
     ...headers,
   });
   response.end(method === "HEAD" ? undefined : buffer);
+}
+
+function sendJsonResponse(response, method, statusCode, body) {
+  sendResponse(
+    response,
+    method,
+    statusCode,
+    "application/json; charset=utf-8",
+    JSON.stringify(body ?? null),
+    {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  );
 }

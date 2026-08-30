@@ -28,6 +28,14 @@ export class Store {
     this.db = null;
   }
 
+  executeQuery(query) {
+    if (typeof query !== "string" || !query.trim()) {
+      throw new TypeError("query must be a non-empty string");
+    }
+
+    return this.db.prepare(query).all();
+  }
+
   migrate() {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS guild_settings (

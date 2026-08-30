@@ -31,6 +31,12 @@ function createPost(store) {
   });
 }
 
+test("임의 SQL 쿼리를 실행하고 조회 결과를 반환한다", () => withStore((store) => {
+  const result = store.executeQuery("SELECT 42 AS answer, '테스트' AS label");
+
+  assert.deepEqual(result.map((row) => ({ ...row })), [{ answer: 42, label: "테스트" }]);
+}));
+
 test("새 동기화 컬럼과 부분 고유 인덱스를 반복 마이그레이션한다", () => withStore((store) => {
   store.migrate();
   const settingColumns = store.db.prepare("PRAGMA table_info(guild_settings)").all().map((column) => column.name);
