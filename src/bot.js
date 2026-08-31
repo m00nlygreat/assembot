@@ -548,8 +548,9 @@ async function handleButton(interaction) {
   }
 
   if (isPostClosed(post)) {
+    await deferEphemeral(interaction);
     await refreshPartyPresentationSafely(post.id);
-    await replyEphemeral(interaction, "이미 종료된 모집입니다.");
+    await editEphemeral(interaction, "이미 종료된 모집입니다.");
     return;
   }
 
@@ -582,6 +583,7 @@ async function deletePostFromExpiryReminder(interaction, post) {
     return;
   }
 
+  await interaction.deferUpdate();
   store.markPostStatus(post.id, "deleted");
   const deleted = await safeDeleteMessage(post);
   if (deleted) {
@@ -589,7 +591,7 @@ async function deletePostFromExpiryReminder(interaction, post) {
   } else {
     await refreshPartyPresentationSafely(post.id);
   }
-  await interaction.update({
+  await interaction.editReply({
     content: `파티 모집 "${post.topic}"을 지금 삭제했습니다.`,
     components: [],
   });
@@ -606,12 +608,13 @@ async function extendPostFromExpiryReminder(interaction, post, days) {
     return;
   }
 
+  await interaction.deferUpdate();
   const baseTime = Math.max(post.expiresAt, Date.now());
   const expiresAt = baseTime + days * 24 * 60 * 60 * 1000;
   store.updatePostExpiry(post.id, expiresAt);
   await refreshPartyPresentationSafely(post.id);
   await sendPartyThreadMessage(post, `${interaction.user}님이 모집글 유지기한을 ${days}일 연장했습니다.`);
-  await interaction.update({
+  await interaction.editReply({
     content: `파티 모집 "${post.topic}"의 유지기한을 ${days}일 연장했습니다.\n새 유지기한: <t:${Math.floor(expiresAt / 1000)}:R>`,
     components: [],
   });
@@ -789,6 +792,7 @@ async function toggleParticipant(interaction, post) {
     return;
   }
 
+  await deferEphemeral(interaction);
   store.addParticipant(post.id, interaction.user.id);
   const threadMembershipSynced = await syncParticipantThreadMembership(
     post,
@@ -797,7 +801,7 @@ async function toggleParticipant(interaction, post) {
   );
   await refreshPartyPresentationSafely(post.id);
   await sendPartyThreadMessage(post, `${getParticipantLabel(interaction)}님이 참가했습니다.`);
-  await replyEphemeral(
+  await editEphemeral(
     interaction,
     threadMembershipSynced
       ? "참가 처리했습니다."
@@ -825,8 +829,13 @@ async function handleModal(interaction) {
   }
 
   if (!post || isPostClosed(post)) {
-    if (post) await refreshPartyPresentationSafely(post.id);
-    await replyEphemeral(interaction, "이미 종료된 모집입니다.");
+    if (!post) {
+      await replyEphemeral(interaction, "이미 종료된 모집입니다.");
+      return;
+    }
+    await deferEphemeral(interaction);
+    await refreshPartyPresentationSafely(post.id);
+    await editEphemeral(interaction, "이미 종료된 모집입니다.");
     return;
   }
 
@@ -897,6 +906,7 @@ async function leaveParticipant(interaction, post, reason) {
     return;
   }
 
+  await deferEphemeral(interaction);
   store.removeParticipant(post.id, interaction.user.id, reason);
   const threadMembershipSynced = await syncParticipantThreadMembership(
     post,
@@ -904,7 +914,7 @@ async function leaveParticipant(interaction, post, reason) {
     false,
   );
   await refreshPartyPresentationSafely(post.id);
-  await replyEphemeral(
+  await editEphemeral(
     interaction,
     threadMembershipSynced
       ? "참가를 취소했습니다."
@@ -939,10 +949,11 @@ async function submitPostEdit(interaction, post) {
     return;
   }
 
+  await deferEphemeral(interaction);
   store.updatePartyPost(post.id, { topic, capacity, eventTime, description, gameUrl, gameThumbnailUrl: null });
   await refreshPartyPresentationSafely(post.id);
   await sendPartyThreadMessage(post, `${interaction.user}님이 모집글을 수정했습니다.`);
-  await replyEphemeral(interaction, "모집글을 수정했습니다.");
+  await editEphemeral(interaction, "모집글을 수정했습니다.");
   void updateGameThumbnail(post.id).catch((error) => {
     store.recordSyncFailure(post.id, "thumbnail", error);
     logPresentationError(store.getPartyPost(post.id), "thumbnail", error);
