@@ -247,6 +247,7 @@ async function tryParseInitialSchedule(eventTime, interaction, recruitmentTitle)
   try {
     return await parseScheduleText(eventTime, {
       apiKey: config.geminiApiKey,
+      model: config.geminiModel,
       requestedAt: new Date(interaction.createdTimestamp || Date.now()),
       timeZone: SCHEDULE_TIME_ZONE,
       logGeminiUsage: webhookLogger.logGeminiUsage,
@@ -874,6 +875,7 @@ async function confirmSchedule(interaction) {
   try {
     const schedule = await parseScheduleText(text, {
       apiKey: config.geminiApiKey,
+      model: config.geminiModel,
       requestedAt: new Date(interaction.createdTimestamp || Date.now()),
       timeZone: SCHEDULE_TIME_ZONE,
       logGeminiUsage: webhookLogger.logGeminiUsage,

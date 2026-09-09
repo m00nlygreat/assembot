@@ -3,6 +3,7 @@ import path from "node:path";
 
 export const DEFAULT_HTTP_PORT = 3_000;
 export const DEFAULT_BOT_STATUS = "파티 모집을 도와드려요";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 
 export function loadConfig() {
   const token = process.env.DISCORD_TOKEN;
@@ -12,6 +13,7 @@ export function loadConfig() {
     token,
     clientId,
     geminiApiKey: process.env.GEMINI_API_KEY,
+    geminiModel: process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
     discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL,
     botStatus: process.env.BOT_STATUS?.trim() || DEFAULT_BOT_STATUS,
     databasePath: path.resolve(process.env.DATABASE_PATH || "./data/assembot.sqlite"),

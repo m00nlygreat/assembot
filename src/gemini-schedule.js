@@ -1,10 +1,10 @@
 import { sendGeminiUsageLog } from "./webhook-logger.js";
 
-export const GEMINI_SCHEDULE_MODEL = "gemini-3.6-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+export const GEMINI_SCHEDULE_MODEL = DEFAULT_GEMINI_MODEL;
 export const SCHEDULE_TIME_ZONE = "Asia/Seoul";
 const GEMINI_JSON_MIME_TYPE = "APPLICATION_JSON";
 
-const GEMINI_GENERATE_CONTENT_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_SCHEDULE_MODEL}:generateContent`;
 const REQUEST_TIMEOUT_MS = 30_000;
 const scheduleResponseSchema = {
   type: "object",
@@ -36,6 +36,8 @@ export async function parseScheduleText(text, options = {}) {
 
   const apiKey = options.apiKey ?? process.env.GEMINI_API_KEY;
   if (!apiKey) throw new GeminiScheduleError("missing_api_key");
+  const model = options.model?.trim() || process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  const generateContentUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
   const requestedAt = toDate(options.requestedAt ?? new Date(), "requested_at");
   const timeZone = options.timeZone || SCHEDULE_TIME_ZONE;
@@ -47,7 +49,7 @@ export async function parseScheduleText(text, options = {}) {
   let responseText = "";
   try {
     requestStarted = true;
-    const response = await fetchImpl(GEMINI_GENERATE_CONTENT_URL, {
+    const response = await fetchImpl(generateContentUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -120,7 +122,7 @@ function queueGeminiUsageLog(logGeminiUsage, options, entry) {
 
   void Promise.resolve().then(() => logGeminiUsage({
     ...options.logContext,
-    model: GEMINI_SCHEDULE_MODEL,
+    model: options.model?.trim() || process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
     ...entry,
   })).catch((error) => {
     console.error("gemini_usage_log_failed", {

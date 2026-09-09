@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   GEMINI_SCHEDULE_MODEL,
+  DEFAULT_GEMINI_MODEL,
   GeminiScheduleError,
   normalizeScheduleResult,
   parseScheduleText,
@@ -45,6 +46,45 @@ test("Gemini 구조화 결과에서 종료 일시가 없으면 비워 둔다", a
   assert.match(prompt, /Asia\/Seoul/);
   assert.equal(body.generationConfig.responseFormat.text.mimeType, "APPLICATION_JSON");
   assert.deepEqual(body.generationConfig.responseFormat.text.schema.required, ["start_at"]);
+});
+
+test("GEMINI_MODEL 환경변수 또는 호출 옵션으로 사용할 모델을 선택한다", async () => {
+  const previousModel = process.env.GEMINI_MODEL;
+  try {
+    delete process.env.GEMINI_MODEL;
+    let requestUrl;
+    await parseScheduleText("토요일 8시", {
+      apiKey: "test-key",
+      fetchImpl: async (url) => {
+        requestUrl = url;
+        return okResponse({ start_at: "2026-08-22T20:00:00+09:00" });
+      },
+    });
+    assert.match(requestUrl, new RegExp(`models/${DEFAULT_GEMINI_MODEL}:generateContent$`));
+
+    process.env.GEMINI_MODEL = "gemini-env-model";
+    await parseScheduleText("토요일 8시", {
+      apiKey: "test-key",
+      fetchImpl: async (url) => {
+        requestUrl = url;
+        return okResponse({ start_at: "2026-08-22T20:00:00+09:00" });
+      },
+    });
+    assert.match(requestUrl, /models\/gemini-env-model:generateContent$/);
+
+    await parseScheduleText("토요일 8시", {
+      apiKey: "test-key",
+      model: "gemini-option-model",
+      fetchImpl: async (url) => {
+        requestUrl = url;
+        return okResponse({ start_at: "2026-08-22T20:00:00+09:00" });
+      },
+    });
+    assert.match(requestUrl, /models\/gemini-option-model:generateContent$/);
+  } finally {
+    if (previousModel === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = previousModel;
+  }
 });
 
 test("Gemini 결과는 시작·종료의 유효성과 순서를 검증한다", () => {
