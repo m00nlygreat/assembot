@@ -47,6 +47,7 @@ import {
   buildEditModal,
   buildExpiryReminderButtons,
   buildLeaveModal,
+  buildStandbyModal,
   buildPartyButtons,
   buildRecruitmentCloseDmComponents,
   buildRecruitmentCloseReasonModal,
@@ -560,6 +561,11 @@ async function handleButton(interaction) {
     return;
   }
 
+  if (action === "standby") {
+    await toggleStandbyParticipant(interaction, post);
+    return;
+  }
+
   if (!canManagePost(interaction.member, post)) {
     await replyEphemeral(interaction, "모집 작성자 또는 서버 관리자만 사용할 수 있습니다.");
     return;
@@ -779,6 +785,30 @@ async function toggleParticipant(interaction, post) {
   }
 
   const participant = store.getParticipant(post.id, interaction.user.id);
+  if (participant?.participantType === "standby") {
+    await deferEphemeral(interaction);
+    const changed = store.setParticipantType(post.id, interaction.user.id, "regular");
+    if (!changed) {
+      await editEphemeral(interaction, "참가 상태가 이미 변경되었습니다.");
+      return;
+    }
+    const threadMembershipSynced = await syncParticipantThreadMembership(
+      post,
+      interaction.user.id,
+      true,
+    );
+    await refreshPartyPresentationSafely(post.id);
+    await sendPartyThreadMessage(post, `${getParticipantLabel(interaction)}님이 깍두기에서 본 참가로 전환했습니다.`);
+    await editEphemeral(
+      interaction,
+      threadMembershipSynced
+        ? "본 참가로 전환했습니다."
+        : "본 참가로 전환했습니다. 스레드 참여 처리에 실패했습니다. 잠시 후 다시 시도해 주세요.",
+    );
+    await notifyAuthor(post, buildParticipantPromotionDmMessage(post, interaction.user.id));
+    return;
+  }
+
   if (participant) {
     if (Date.now() - participant.joinedAt <= PARTICIPANT_CANCEL_REASON_GRACE_MS) {
       await leaveParticipant(interaction, post, "");
@@ -814,6 +844,41 @@ async function toggleParticipant(interaction, post) {
   );
 }
 
+async function toggleStandbyParticipant(interaction, post) {
+  if (interaction.user.id === post.authorId) {
+    await replyEphemeral(interaction, "모집 작성자는 참가 상태를 변경할 수 없습니다.");
+    return;
+  }
+
+  const participant = store.getParticipant(post.id, interaction.user.id);
+  if (participant?.participantType === "regular") {
+    await interaction.showModal(buildStandbyModal(post.id));
+    return;
+  }
+
+  if (participant?.participantType === "standby") {
+    await deferEphemeral(interaction);
+    store.removeParticipant(post.id, interaction.user.id, "", "standby_leave");
+    await refreshPartyPresentationSafely(post.id);
+    await sendPartyThreadMessage(post, `${getParticipantLabel(interaction)}님이 깍두기 참가를 취소했습니다.`);
+    await editEphemeral(interaction, "깍두기 참가를 취소했습니다.");
+    await notifyAuthor(post, buildStandbyLeaveDmMessage(post, interaction.user.id));
+    return;
+  }
+
+  if (post.expiryEnabled && Date.now() >= post.expiresAt) {
+    await replyEphemeral(interaction, "게시 유지기한이 지나 더 이상 깍두기 참가를 신청할 수 없습니다.");
+    return;
+  }
+
+  await deferEphemeral(interaction);
+  store.addParticipant(post.id, interaction.user.id, "standby");
+  await refreshPartyPresentationSafely(post.id);
+  await sendPartyThreadMessage(post, `${getParticipantLabel(interaction)}님이 깍두기로 참가했습니다.`);
+  await editEphemeral(interaction, "깍두기 참가 처리했습니다.");
+  await notifyAuthor(post, buildStandbyJoinDmMessage(post, interaction.user.id));
+}
+
 async function handleModal(interaction) {
   const [scope, action, postIdText] = interaction.customId.split(":");
   if (scope !== "party") return;
@@ -842,6 +907,11 @@ async function handleModal(interaction) {
 
   if (action === "leave_modal") {
     await submitParticipantLeave(interaction, post);
+    return;
+  }
+
+  if (action === "standby_modal") {
+    await submitParticipantStandby(interaction, post);
     return;
   }
 
@@ -900,6 +970,38 @@ async function confirmSchedule(interaction) {
 async function submitParticipantLeave(interaction, post) {
   const reason = interaction.fields.getTextInputValue("reason").trim();
   await leaveParticipant(interaction, post, reason);
+}
+
+async function submitParticipantStandby(interaction, post) {
+  if (interaction.user.id === post.authorId) {
+    await replyEphemeral(interaction, "모집 작성자는 참가 상태를 변경할 수 없습니다.");
+    return;
+  }
+  const reason = interaction.fields.getTextInputValue("reason").trim();
+  if (!reason) {
+    await replyEphemeral(interaction, "깍두기 전환 사유를 입력해 주세요.");
+    return;
+  }
+  const participant = store.getParticipant(post.id, interaction.user.id);
+  if (participant?.participantType !== "regular") {
+    await replyEphemeral(interaction, "현재 본 참가 상태가 아닙니다.");
+    return;
+  }
+
+  await deferEphemeral(interaction);
+  const changed = store.setParticipantType(post.id, interaction.user.id, "standby", reason);
+  if (!changed) {
+    await editEphemeral(interaction, "참가 상태가 이미 변경되었습니다.");
+    return;
+  }
+  await syncParticipantThreadMembership(post, interaction.user.id, false);
+  await refreshPartyPresentationSafely(post.id);
+  await sendPartyThreadMessage(
+    post,
+    `${getParticipantLabel(interaction)}님이 본 참가에서 깍두기로 전환했습니다.\n사유: ${reason}`,
+  );
+  await editEphemeral(interaction, "깍두기로 전환했습니다.");
+  await notifyAuthor(post, buildParticipantStandbyDmMessage(post, interaction.user.id, reason));
 }
 
 async function leaveParticipant(interaction, post, reason) {
@@ -1150,7 +1252,12 @@ async function buildPartyCard(snapshot) {
       timeoutMs: 4_000,
     }).catch(() => null);
   }));
-  const model = createPartyDisplayModel(snapshot.post, snapshot.participants.length);
+  const model = createPartyDisplayModel(
+    snapshot.post,
+    snapshot.participants.length,
+    Date.now(),
+    snapshot.standbys.length,
+  );
   return renderPartyCard({ model, participants: candidates, coverImage });
 }
 
@@ -1199,7 +1306,7 @@ async function resolveParticipantCandidates(post, participants) {
 }
 
 async function synchronizeThreadInfo(snapshot, message) {
-  const { post, participants } = snapshot;
+  const { post, participants, standbys } = snapshot;
   const thread = await ensurePartyThread(post, message);
   if (!thread) throw Object.assign(new Error("thread_unavailable"), { code: "thread_unavailable" });
 
@@ -1222,13 +1329,13 @@ async function synchronizeThreadInfo(snapshot, message) {
   }
   if (!infoMessage) {
     infoMessage = await thread.send({
-      content: buildThreadInfo(post, participants),
+      content: buildThreadInfo(post, participants, standbys),
       components: buildThreadInfoButtons(post),
       allowedMentions: { parse: [] },
     });
   } else {
     await infoMessage.edit({
-      content: buildThreadInfo(post, participants),
+      content: buildThreadInfo(post, participants, standbys),
       components: buildThreadInfoButtons(post),
       allowedMentions: { parse: [] },
     });
@@ -1532,7 +1639,7 @@ async function sendGameStartNotice(post, now) {
   }
 
   const participantIds = store
-    .listParticipants(currentPost.id)
+    .listParticipants(currentPost.id, "regular")
     .map((participant) => participant.userId);
   const messages = buildGameStartNoticeMessages(
     currentPost.confirmedStartAt,
@@ -1676,6 +1783,22 @@ async function safeDm(userId, content, options = {}) {
 
 function buildJoinDmMessage(post, userId) {
   return `[${post.topic}] 새 참가자: <@${userId}>`;
+}
+
+function buildStandbyJoinDmMessage(post, userId) {
+  return `[${post.topic}] 깍두기 참가: <@${userId}>`;
+}
+
+function buildStandbyLeaveDmMessage(post, userId) {
+  return `[${post.topic}] 깍두기 참가 취소: <@${userId}>`;
+}
+
+function buildParticipantPromotionDmMessage(post, userId) {
+  return `[${post.topic}] 깍두기에서 본 참가로 전환: <@${userId}>`;
+}
+
+function buildParticipantStandbyDmMessage(post, userId, reason) {
+  return `[${post.topic}] 본 참가에서 깍두기로 전환: <@${userId}>\n사유: ${reason}`;
 }
 
 function buildParticipantLeaveDmMessage(post, userId, reason) {

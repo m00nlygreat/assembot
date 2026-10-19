@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CARD_WIDTH,
+  buildPartyCardSvg,
   createPartyDisplayModel,
   escapeXml,
   normalizeText,
@@ -55,6 +56,23 @@ test("참가자 칩을 모든 줄에 배치하고 인원을 생략하지 않는�
   assert.ok(plan.rows.length > 2);
   assert.ok(plan.rows.every((row) => row.every((chip) => chip.width <= 478)));
   assert.ok(shown[1].fittedName.endsWith("…"));
+});
+
+test("모집 카드는 깍두기 이름 대신 참가자 목록 끝에 인원만 표시한다", () => {
+  const participants = makeParticipants(1);
+  const model = createPartyDisplayModel(makePost(), participants.length, NOW, 2);
+  const svg = buildPartyCardSvg({
+    model,
+    participants,
+    plan: planParticipantChips(participants, participants.length, 1104),
+    coverImage: null,
+    now: NOW,
+    infoX: 48,
+    infoWidth: 1104,
+  });
+
+  assert.match(svg, /data-field="standbyCount"[\s\S]*\[\+ 2명\]/);
+  assert.equal((svg.match(/data-user-id="/g) || []).length, participants.length);
 });
 
 test("대표 이미지·유지기한 조합을 PNG로 결정적으로 렌더링한다", async () => {

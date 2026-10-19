@@ -2,7 +2,7 @@ import { formatDiscordRelativeTimestamp } from "./schedule-command.js";
 
 const MAX_MESSAGE_LENGTH = 2_000;
 
-export function buildThreadInfo(post, participants) {
+export function buildThreadInfo(post, participants, standbys = []) {
   const status = getStatus(post);
   const scheduleLines = [`**일시** ${formatSchedule(post)}`];
   const fixedLines = [
@@ -18,34 +18,61 @@ export function buildThreadInfo(post, participants) {
 
   const fixed = fixedLines.join("\n");
   const participantTokens = participants.map((participant) => `<@${participant.userId}>`);
+  const standbyTokens = standbys.map((participant) => `<@${participant.userId}>`);
   let description = post.description ? sanitizeMarkdown(post.description) : "";
-  const sections = [];
-  if (description) sections.push(`**설명**\n${description}`);
-  sections.push(`**참가자**\n${participantTokens.join(" ") || "없음"}`);
-  let content = `${fixed}\n\n${sections.join("\n\n")}`;
+  let content = renderThreadInfo(fixed, description, participantTokens, standbyTokens, participantTokens.length, standbyTokens.length);
   if (content.length <= MAX_MESSAGE_LENGTH) return content;
 
-  const participantHeader = "**참가자**\n";
   const descriptionHeader = description ? "\n\n**설명**\n" : "";
-  const reservedForParticipants = Math.min(700, Math.max(160, MAX_MESSAGE_LENGTH - fixed.length - 80));
-  const descriptionBudget = Math.max(0, MAX_MESSAGE_LENGTH - fixed.length - reservedForParticipants - descriptionHeader.length - 4);
+  const rosterHeadersLength = 16 + (standbyTokens.length ? 16 : 0);
+  const reservedForParticipants = Math.min(800, Math.max(160, MAX_MESSAGE_LENGTH - fixed.length - rosterHeadersLength - 80));
+  const descriptionBudget = Math.max(0, MAX_MESSAGE_LENGTH - fixed.length - reservedForParticipants - descriptionHeader.length - rosterHeadersLength - 4);
   if (description.length > descriptionBudget) {
-    description = truncateGraphemes(description, Math.max(0, descriptionBudget - 1)) + "…";
+    description = descriptionBudget > 0
+      ? `${truncateGraphemes(description, Math.max(0, descriptionBudget - 1))}…`
+      : "";
   }
 
-  const prefix = `${fixed}${description ? `${descriptionHeader}${description}` : ""}\n\n${participantHeader}`;
-  const kept = [];
-  for (let index = 0; index < participantTokens.length; index += 1) {
-    const omitted = participantTokens.length - index - 1;
-    const suffix = omitted > 0 ? ` 외 ${omitted}명` : "";
-    const candidate = `${prefix}${[...kept, participantTokens[index]].join(" ")}${suffix}`;
-    if (candidate.length > MAX_MESSAGE_LENGTH) break;
-    kept.push(participantTokens[index]);
+  let visibleParticipantCount = participantTokens.length;
+  let visibleStandbyCount = standbyTokens.length;
+  content = renderThreadInfo(
+    fixed,
+    description,
+    participantTokens,
+    standbyTokens,
+    visibleParticipantCount,
+    visibleStandbyCount,
+  );
+  while (content.length > MAX_MESSAGE_LENGTH && (visibleStandbyCount || visibleParticipantCount)) {
+    if (visibleStandbyCount) visibleStandbyCount -= 1;
+    else visibleParticipantCount -= 1;
+    content = renderThreadInfo(
+      fixed,
+      description,
+      participantTokens,
+      standbyTokens,
+      visibleParticipantCount,
+      visibleStandbyCount,
+    );
   }
-  const omitted = participantTokens.length - kept.length;
-  const participantText = kept.length ? kept.join(" ") : "없음";
-  content = `${prefix}${participantText}${omitted > 0 ? ` 외 ${omitted}명` : ""}`;
   return content.slice(0, MAX_MESSAGE_LENGTH);
+}
+
+function renderThreadInfo(fixed, description, participantTokens, standbyTokens, visibleParticipantCount, visibleStandbyCount) {
+  const sections = [];
+  if (description) sections.push(`**설명**\n${description}`);
+  sections.push(formatParticipantSection("참가자", participantTokens, visibleParticipantCount));
+  if (standbyTokens.length) {
+    sections.push(formatParticipantSection("깍두기", standbyTokens, visibleStandbyCount));
+  }
+  return `${fixed}\n\n${sections.join("\n\n")}`;
+}
+
+function formatParticipantSection(label, tokens, visibleCount) {
+  const visible = tokens.slice(0, visibleCount);
+  const omitted = tokens.length - visible.length;
+  const content = visible.length ? visible.join(" ") : (omitted ? "" : "없음");
+  return `**${label}**\n${content}${omitted ? `${content ? " " : ""}외 ${omitted}명` : ""}`;
 }
 
 function hasConfirmedStart(post) {

@@ -5,7 +5,7 @@ import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
 import { Resvg } from "@resvg/resvg-js";
 
 export const CARD_WIDTH = 1200;
-export const CARD_RENDERER_VERSION = 25;
+export const CARD_RENDERER_VERSION = 26;
 
 const FONT_FAMILY = "Assembot";
 const SVG_FONT_FAMILY = process.platform === "win32" ? "Malgun Gothic" : "Noto Sans CJK KR";
@@ -54,7 +54,7 @@ const measureContext = measureCanvas.getContext("2d");
 const twemojiDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../node_modules/@twemoji/svg");
 const emojiCache = new Map();
 
-export function createPartyDisplayModel(post, totalParticipantCount, now = Date.now()) {
+export function createPartyDisplayModel(post, totalParticipantCount, now = Date.now(), standbyCount = 0) {
   const closed = post.status !== "active" || (post.expiryEnabled && post.expiresAt <= now);
   return {
     id: post.id,
@@ -63,6 +63,7 @@ export function createPartyDisplayModel(post, totalParticipantCount, now = Date.
     eventTime: normalizeText(post.eventTime),
     capacity: post.capacity,
     participantCount: totalParticipantCount,
+    standbyCount: Math.max(0, Number(standbyCount) || 0),
     expiryEnabled: Boolean(post.expiryEnabled),
     expiresAt: post.expiresAt,
     closed,
@@ -188,6 +189,8 @@ export function buildPartyCardSvg({
     + participantContentHeight
     + CARD_BOTTOM_PADDING;
   const cardHeight = participantsY + participantSectionHeight;
+  const standbyCountLabel = model.standbyCount > 0 ? `[+ ${model.standbyCount}명]` : "";
+  const standbyCountY = PARTICIPANT_SECTION_TOP_PADDING + participantContentHeight + 50;
   const closedFilter = model.closed ? ' filter="url(#closed)"' : "";
   const topicStatusIcon = model.closed ? "✔" : "🤘";
   const topicStatusColor = model.closed ? "#cbd5e1" : "#34d399";
@@ -220,6 +223,9 @@ export function buildPartyCardSvg({
     </g>
     <g id="participants" data-field="participants" data-variant="containerless" transform="translate(${participantX} ${participantsY})">
       ${renderParticipantRows(plan, byId, model.id, PARTICIPANT_SECTION_TOP_PADDING)}
+      ${standbyCountLabel
+    ? `<g id="standby-count" data-field="standbyCount">${renderSvgText(standbyCountLabel, 0, standbyCountY, 30, 700, "#a8b6ca")}</g>`
+    : ""}
     </g>
   </g>
 </svg>`;

@@ -30,6 +30,10 @@ export function buildPartyButtons(post, now = Date.now()) {
       .setCustomId(`party:join:${post.id}`)
       .setLabel("참가/취소")
       .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId(`party:standby:${post.id}`)
+      .setLabel("깍두기 참가/취소")
+      .setStyle(ButtonStyle.Success),
   );
   return [new ActionRowBuilder().addComponents(...buttons)];
 }
@@ -193,6 +197,22 @@ export function buildLeaveModal(postId) {
         new TextInputBuilder()
           .setCustomId("reason")
           .setLabel("취소 사유")
+          .setStyle(TextInputStyle.Paragraph)
+          .setRequired(true)
+          .setMaxLength(500),
+      ),
+    );
+}
+
+export function buildStandbyModal(postId) {
+  return new ModalBuilder()
+    .setCustomId(`party:standby_modal:${postId}`)
+    .setTitle("깍두기로 전환")
+    .addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("reason")
+          .setLabel("참가 취소 사유")
           .setStyle(TextInputStyle.Paragraph)
           .setRequired(true)
           .setMaxLength(500),

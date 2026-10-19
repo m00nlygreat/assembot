@@ -271,7 +271,7 @@ test("유저 캘린더 조회는 작성·참가한 활성 및 마감 모집을 �
   });
 
   assert.deepEqual(
-    store.listUserConfirmedPosts(userId).map((post) => post.id),
+    store.listUserConfirmedPosts(userId, { now }).map((post) => post.id),
     [joinedActiveId, joinedClosedId, authoredId],
   );
   assert.deepEqual(
@@ -281,6 +281,7 @@ test("유저 캘린더 조회는 작성·참가한 활성 및 마감 모집을 �
 }));
 
 test("서버 캘린더 조회는 해당 서버의 활성 및 마감 확정 모집을 반환한다", () => withStore((store) => {
+  const now = Date.parse("2026-08-16T12:00:00+09:00");
   const activeId = store.createPartyPost({
     guildId: "calendar-guild",
     channelId: "channel",
@@ -289,7 +290,7 @@ test("서버 캘린더 조회는 해당 서버의 활성 및 마감 확정 모�
     capacity: 4,
     eventTime: "오늘",
     confirmedStartAt: Date.parse("2026-08-22T20:00:00+09:00"),
-    expiresAt: Date.now() + 60_000,
+    expiresAt: now + 60_000,
     expiryEnabled: true,
   });
   const closedId = store.createPartyPost({
@@ -300,7 +301,7 @@ test("서버 캘린더 조회는 해당 서버의 활성 및 마감 확정 모�
     capacity: 4,
     eventTime: "내일",
     confirmedStartAt: Date.parse("2026-08-23T20:00:00+09:00"),
-    expiresAt: Date.now() + 60_000,
+    expiresAt: now + 60_000,
     expiryEnabled: true,
   });
   store.markPostStatus(closedId, "closed");
@@ -312,7 +313,7 @@ test("서버 캘린더 조회는 해당 서버의 활성 및 마감 확정 모�
     capacity: 4,
     eventTime: "모름",
     confirmedStartAt: Date.parse("2026-08-24T20:00:00+09:00"),
-    expiresAt: Date.now() + 60_000,
+    expiresAt: now + 60_000,
     expiryEnabled: true,
   });
   const unscheduledId = store.createPartyPost({
@@ -322,21 +323,22 @@ test("서버 캘린더 조회는 해당 서버의 활성 및 마감 확정 모�
     topic: "확정 없음",
     capacity: 4,
     eventTime: "미정",
-    expiresAt: Date.now() + 60_000,
+    expiresAt: now + 60_000,
     expiryEnabled: true,
   });
 
   assert.deepEqual(
-    store.listGuildConfirmedPosts("calendar-guild").map((post) => post.id),
+    store.listGuildConfirmedPosts("calendar-guild", { now }).map((post) => post.id),
     [activeId, closedId],
   );
   assert.deepEqual(
-    store.listGuildConfirmedPosts("calendar-guild", { includeUnscheduled: true }).map((post) => post.id),
+    store.listGuildConfirmedPosts("calendar-guild", { includeUnscheduled: true, now }).map((post) => post.id),
     [activeId, closedId, unscheduledId],
   );
 }));
 
 test("캘린더 조회는 모집 정원과 현재 참가자 수를 함께 반환한다", () => withStore((store) => {
+  const now = Date.parse("2026-08-16T12:00:00+09:00");
   const postId = store.createPartyPost({
     guildId: "calendar-guild",
     channelId: "channel",
@@ -345,16 +347,18 @@ test("캘린더 조회는 모집 정원과 현재 참가자 수를 함께 반환
     capacity: 5,
     eventTime: "오늘",
     confirmedStartAt: Date.parse("2026-08-22T20:00:00+09:00"),
-    expiresAt: Date.now() + 60_000,
+    expiresAt: now + 60_000,
     expiryEnabled: true,
   });
   store.addParticipant(postId, "author");
   store.addParticipant(postId, "participant");
+  store.addParticipant(postId, "standby", "standby");
 
-  const [post] = store.listGuildConfirmedPosts("calendar-guild");
+  const [post] = store.listGuildConfirmedPosts("calendar-guild", { now });
 
   assert.equal(post.capacity, 5);
   assert.equal(post.participantCount, 2);
+  assert.deepEqual(store.listUserConfirmedPosts("standby", { now }), []);
 }));
 
 test("캘린더 쿼리는 기본 4주 범위와 상태·사용자 필터를 적용한다", () => withStore((store) => {
@@ -519,6 +523,32 @@ test("참가·취소·수정·연장을 같은 트랜잭션 revision에 반영�
   });
   assert.equal(store.getPartyPost(id).contentRevision, 6);
   assert.deepEqual(store.listParticipants(id).map((item) => item.userId), ["author"]);
+}));
+
+test("본 참가와 깍두기를 분리하고 전환·취소 상태를 저장한다", () => withStore((store) => {
+  const id = createPost(store);
+  store.addParticipant(id, "regular");
+  store.addParticipant(id, "standby", "standby");
+
+  let snapshot = store.getPartySnapshot(id);
+  assert.deepEqual(snapshot.participants.map((participant) => participant.userId), ["regular"]);
+  assert.deepEqual(snapshot.standbys.map((participant) => participant.userId), ["standby"]);
+
+  assert.equal(store.setParticipantType(id, "regular", "standby", "일정 변경"), true);
+  assert.equal(store.setParticipantType(id, "regular", "regular"), true);
+  assert.equal(store.removeParticipant(id, "standby", "", "standby_leave"), true);
+
+  snapshot = store.getPartySnapshot(id);
+  assert.deepEqual(snapshot.participants.map((participant) => participant.userId), ["regular"]);
+  assert.deepEqual(snapshot.standbys, []);
+  assert.deepEqual(
+    store.executeQuery(`SELECT kind, reason FROM cancellation_events WHERE post_id = ${id} ORDER BY id ASC`)
+      .map((row) => ({ kind: row.kind, reason: row.reason })),
+    [
+      { kind: "participant_to_standby", reason: "일정 변경" },
+      { kind: "standby_leave", reason: "" },
+    ],
+  );
 }));
 
 test("확정 일정은 자유 텍스트를 보존하면서 두 timestamp와 revision을 함께 저장한다", () => withStore((store) => {

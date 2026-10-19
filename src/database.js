@@ -10,6 +10,7 @@ const CALENDAR_POST_SELECT = `
     SELECT COUNT(*)
     FROM participants AS calendar_participants
     WHERE calendar_participants.post_id = party_posts.id
+      AND calendar_participants.participant_type = 'regular'
   ) AS participant_count
 `;
 
@@ -95,6 +96,7 @@ export class Store {
         post_id INTEGER NOT NULL REFERENCES party_posts(id) ON DELETE CASCADE,
         user_id TEXT NOT NULL,
         joined_at INTEGER NOT NULL,
+        participant_type TEXT NOT NULL DEFAULT 'regular' CHECK(participant_type IN ('regular', 'standby')),
         PRIMARY KEY (post_id, user_id)
       );
 
@@ -136,6 +138,11 @@ export class Store {
     this.addColumnIfMissing("party_posts", "sync_failure_count", "INTEGER NOT NULL DEFAULT 0");
     this.addColumnIfMissing("party_posts", "sync_retry_at", "INTEGER");
     this.addColumnIfMissing("party_posts", "sync_last_error", "TEXT");
+    this.addColumnIfMissing(
+      "participants",
+      "participant_type",
+      "TEXT NOT NULL DEFAULT 'regular' CHECK(participant_type IN ('regular', 'standby'))",
+    );
     this.db
       .prepare(`
         UPDATE party_posts
@@ -492,13 +499,16 @@ export class Store {
       .run(this.now(), this.now(), postId);
   }
 
-  addParticipant(postId, userId) {
+  addParticipant(postId, userId, participantType = "regular") {
+    if (!["regular", "standby"].includes(participantType)) {
+      throw new TypeError("participantType must be regular or standby");
+    }
     const now = this.now();
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const result = this.db
-        .prepare("INSERT OR IGNORE INTO participants (post_id, user_id, joined_at) VALUES (?, ?, ?)")
-        .run(postId, userId, now);
+        .prepare("INSERT OR IGNORE INTO participants (post_id, user_id, joined_at, participant_type) VALUES (?, ?, ?, ?)")
+        .run(postId, userId, now, participantType);
       if (result.changes > 0) {
         this.bumpContentRevision(postId, now);
       }
@@ -510,14 +520,47 @@ export class Store {
     }
   }
 
-  removeParticipant(postId, userId, reason) {
+  setParticipantType(postId, userId, participantType, reason = "") {
+    if (!["regular", "standby"].includes(participantType)) {
+      throw new TypeError("participantType must be regular or standby");
+    }
+    const now = this.now();
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      const participant = this.getParticipant(postId, userId);
+      if (!participant || participant.participantType === participantType) {
+        this.db.exec("COMMIT");
+        return false;
+      }
+      this.db
+        .prepare("UPDATE participants SET participant_type = ?, joined_at = ? WHERE post_id = ? AND user_id = ?")
+        .run(participantType, now, postId, userId);
+      if (participant.participantType === "regular" && participantType === "standby") {
+        this.addCancellation(postId, userId, "participant_to_standby", reason);
+      }
+      this.bumpContentRevision(postId, now);
+      this.db.exec("COMMIT");
+      return true;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  removeParticipant(postId, userId, reason = "", kind = null) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const participant = this.getParticipant(postId, userId);
       const result = this.db
         .prepare("DELETE FROM participants WHERE post_id = ? AND user_id = ?")
         .run(postId, userId);
       if (result.changes > 0) {
-        this.addCancellation(postId, userId, "participant_leave", reason);
+        this.addCancellation(
+          postId,
+          userId,
+          kind || (participant?.participantType === "standby" ? "standby_leave" : "participant_leave"),
+          reason,
+        );
         this.bumpContentRevision(postId);
       }
       this.db.exec("COMMIT");
@@ -547,27 +590,41 @@ export class Store {
 
   getParticipant(postId, userId) {
     const participant = this.db
-      .prepare("SELECT user_id, joined_at FROM participants WHERE post_id = ? AND user_id = ?")
+      .prepare("SELECT user_id, joined_at, participant_type FROM participants WHERE post_id = ? AND user_id = ?")
       .get(postId, userId);
     return participant
-      ? { userId: participant.user_id, joinedAt: participant.joined_at }
+      ? {
+        userId: participant.user_id,
+        joinedAt: participant.joined_at,
+        participantType: participant.participant_type,
+      }
       : null;
   }
 
-  listParticipants(postId) {
-    return this.db
-      .prepare("SELECT user_id, joined_at FROM participants WHERE post_id = ? ORDER BY joined_at ASC")
-      .all(postId)
-      .map((row) => ({ userId: row.user_id, joinedAt: row.joined_at }));
+  listParticipants(postId, participantType = null) {
+    const rows = participantType
+      ? this.db
+        .prepare("SELECT user_id, joined_at, participant_type FROM participants WHERE post_id = ? AND participant_type = ? ORDER BY joined_at ASC")
+        .all(postId, participantType)
+      : this.db
+        .prepare("SELECT user_id, joined_at, participant_type FROM participants WHERE post_id = ? ORDER BY joined_at ASC")
+        .all(postId);
+    return rows
+      .map((row) => ({
+        userId: row.user_id,
+        joinedAt: row.joined_at,
+        participantType: row.participant_type,
+      }));
   }
 
   getPartySnapshot(postId) {
     this.db.exec("BEGIN");
     try {
       const post = this.getPartyPost(postId);
-      const participants = post ? this.listParticipants(postId) : [];
+      const participants = post ? this.listParticipants(postId, "regular") : [];
+      const standbys = post ? this.listParticipants(postId, "standby") : [];
       this.db.exec("COMMIT");
-      return post ? { post, participants } : null;
+      return post ? { post, participants, standbys } : null;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
@@ -744,6 +801,7 @@ export class Store {
           ON participants.post_id = party_posts.id
         WHERE ${rangeSql}
           AND participants.user_id = ?
+          AND participants.participant_type = 'regular'
           ${statusFilter.sql}
         ORDER BY confirmed_start_at ASC, id ASC
       `)
@@ -774,6 +832,7 @@ export class Store {
               SELECT 1 FROM participants
               WHERE participants.post_id = party_posts.id
                 AND participants.user_id = ?
+                AND participants.participant_type = 'regular'
             )
           )
         ORDER BY party_posts.created_at ASC, party_posts.id ASC
