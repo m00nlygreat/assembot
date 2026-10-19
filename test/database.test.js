@@ -696,3 +696,31 @@ test("삭제 실패는 종료 표현이 성공해도 백오프 재시도 대상�
   assert.match(post.syncLastError, /^message_delete:/);
   assert.equal(store.listPostsNeedingSync(post.syncRetryAt + 1).some((item) => item.id === id), true);
 }));
+
+test("보정은 활성 모집을 우선하고 과거 마감 카드의 디자인 변경과 미게시 모집은 제외한다", () => withStore((store) => {
+  function syncedPost(status) {
+    const id = createPost(store);
+    store.attachMessage(id, `message-${id}`);
+    store.attachThread(id, `thread-${id}`);
+    store.attachThreadInfoMessage(id, `info-${id}`, true);
+    store.markPostStatus(id, status);
+    const revision = store.getPartyPost(id).contentRevision;
+    store.markImageRevision(id, revision, 25);
+    store.markThreadInfoRevision(id, revision, true);
+    return id;
+  }
+
+  const closed = syncedPost("closed");
+  const pendingClose = syncedPost("closed");
+  store.bumpContentRevision(pendingClose);
+  const active = syncedPost("active");
+  const unpublished = createPost(store);
+  const pending = store.listPostsNeedingSync(Date.now(), 50, 26).map((post) => post.id);
+  assert.deepEqual(pending, [active, pendingClose]);
+  assert.equal(pending.includes(closed), false);
+  assert.equal(pending.includes(unpublished), false);
+  assert.deepEqual(store.listPostsNeedingSync(Date.now(), 1, 26).map((post) => post.id), [active]);
+  store.attachMessage(pendingClose, null);
+  assert.equal(store.getPartyPost(pendingClose).status, "closed");
+  assert.deepEqual(store.listPostsNeedingSync(Date.now(), 50, 26).map((post) => post.id), [active]);
+}));

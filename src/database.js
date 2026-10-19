@@ -699,17 +699,19 @@ export class Store {
       .prepare(`
         SELECT * FROM party_posts
         WHERE (status <> 'deleted' OR sync_failure_count > 0)
+          AND message_id IS NOT NULL
           AND (sync_retry_at IS NULL OR sync_retry_at <= ?)
           AND (
             image_revision < content_revision
-            OR image_renderer_version <> ?
+            OR (status = 'active' AND image_renderer_version <> ?)
             OR thread_info_revision < content_revision
             OR thread_info_message_id IS NULL
             OR thread_info_pinned = 0
             OR thread_id IS NULL
             OR sync_last_error LIKE 'message_delete:%'
           )
-        ORDER BY COALESCE(sync_retry_at, 0), updated_at
+        ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END,
+          COALESCE(sync_retry_at, 0), updated_at
         LIMIT ?
       `)
       .all(now, rendererVersion, limit)

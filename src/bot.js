@@ -6,6 +6,7 @@ import {
   MessageType,
   MessageFlags,
   Partials,
+  RESTEvents,
 } from "discord.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { loadConfig, requireRuntimeConfig } from "./config.js";
@@ -13,6 +14,7 @@ import { Store } from "./database.js";
 import { fetchOpenGraphImage } from "./open-graph.js";
 import { getYouTubeThumbnail } from "./youtube.js";
 import { createImageLoader } from "./image-fetch.js";
+import { CoalescingTaskQueue, getPresentationSyncNeeds } from "./presentation-sync.js";
 import {
   getDelayUntilNextUtcHour,
   INACTIVE_POST_SWEEP_UTC_HOUR,
@@ -79,7 +81,14 @@ const calendarServer = createCalendarServer({
   },
 });
 const createDrafts = new Map();
-const presentationQueues = new Map();
+const presentationQueue = new CoalescingTaskQueue(async (postId, trace) => {
+  const syncTrace = trace || createPartyActionTrace("presentation_sync", postId);
+  try {
+    return await synchronizePartyPresentation(postId, syncTrace);
+  } finally {
+    if (!trace) syncTrace.finish();
+  }
+});
 const loadCoverImage = createImageLoader({ maxEntries: 64, ttlMs: 30 * 60 * 1000, concurrency: 3 });
 const loadAvatarImage = createImageLoader({ maxEntries: 256, ttlMs: 60 * 60 * 1000, concurrency: 4 });
 const EPHEMERAL_DELETE_MS = 10_000;
@@ -92,8 +101,20 @@ const RECRUITMENT_CLOSE_DM_DELETE_MS = 5 * 60 * 1000;
 const AUTO_DELETE_NOTICE = "(10초 뒤 삭제)";
 let expiryJobInterval = null;
 let presentationReconcileInterval = null;
+let presentationReconcileRunning = false;
 let inactivePostSweepTimer = null;
 let shutdownPromise = null;
+
+client.rest.on(RESTEvents.RateLimited, (data) => {
+  console.warn("discord_rest_rate_limited", {
+    method: data.method,
+    route: data.route,
+    majorParameter: data.majorParameter,
+    global: data.global,
+    retryAfterMs: data.retryAfter,
+    sublimitMs: data.sublimitTimeout,
+  });
+});
 
 client.once(Events.ClientReady, (readyClient) => {
   console.log(`Logged in as ${readyClient.user.tag}.`);
@@ -652,6 +673,10 @@ async function reviveRecruitment(interaction, post, {
   const expiresAt = expiryEnabled
     ? Date.now() + retentionDays * 24 * 60 * 60 * 1000
     : 0;
+  if (!post.messageId) {
+    await finishReviveInteraction(interaction, "기존 모집 메시지를 찾을 수 없어 모집을 살리지 못했습니다.", updateOriginal);
+    return;
+  }
   const reactivated = store.reactivateClosedPost(post.id, { expiryEnabled, expiresAt });
   if (!reactivated) {
     await finishReviveInteraction(interaction, "이미 모집 상태가 변경되었습니다.", updateOriginal);
@@ -1079,9 +1104,9 @@ async function closeRecruitment(interaction, post) {
   await trace.run("defer_interaction", () => deferEphemeral(interaction));
   await trace.run("write_close_cancellation", () =>
     store.addCancellation(post.id, interaction.user.id, "recruitment_close", ""));
+  await trace.run("mark_post_closed", () => store.markPostStatus(post.id, "closed"));
   await trace.run("thread_announcement", () =>
     sendPartyThreadMessage(post, `${interaction.user}님이 모집을 마감했습니다.`, trace));
-  await trace.run("mark_post_closed", () => store.markPostStatus(post.id, "closed"));
 
   const settings = await trace.run("read_guild_settings", () => store.getSettings(post.guildId));
   const deleted = settings.autoDeleteEnabled
@@ -1217,15 +1242,9 @@ async function submitRecruitmentCloseReason(interaction, post) {
 }
 
 function refreshPartyPresentation(postId, trace = null) {
-  const previous = presentationQueues.get(postId) || Promise.resolve();
   const queuedAt = performance.now();
-  const run = previous.catch(() => null).then(() => {
+  return presentationQueue.enqueue(postId, trace, () => {
     trace?.record("presentation_queue_wait", performance.now() - queuedAt);
-    return synchronizePartyPresentation(postId, trace);
-  });
-  presentationQueues.set(postId, run);
-  return run.finally(() => {
-    if (presentationQueues.get(postId) === run) presentationQueues.delete(postId);
   });
 }
 
@@ -1258,31 +1277,43 @@ async function synchronizePartyPresentation(postId, trace = null) {
     store.getPartySnapshot(postId));
   if (!snapshot?.post.messageId) return;
   const { post } = snapshot;
+  const needs = getPresentationSyncNeeds(post, CARD_RENDERER_VERSION);
+  if (!needs.image && !needs.thread) {
+    trace?.record("presentation_already_current", 0);
+    store.clearSyncFailureIfComplete(post.id);
+    return;
+  }
   let channel;
-  let message;
-  try {
-    channel = await runPartyActionStep(trace, "fetch_original_channel", () => client.channels.fetch(post.channelId));
-    if (!channel?.messages) throw Object.assign(new Error("channel_without_messages"), { code: "channel_without_messages" });
-    message = await runPartyActionStep(trace, "fetch_original_message", () => channel.messages.fetch(post.messageId));
-  } catch (error) {
-    if (isDiscordMissingResource(error)) {
-      if (post.status === "active") store.markPostStatus(post.id, "deleted");
-      store.clearSyncFailure(post.id);
-      return;
+  let message = null;
+  if (needs.image) {
+    try {
+      channel = await runPartyActionStep(trace, "fetch_original_channel", () => client.channels.fetch(post.channelId));
+      if (!channel?.messages) throw Object.assign(new Error("channel_without_messages"), { code: "channel_without_messages" });
+      message = await runPartyActionStep(trace, "fetch_original_message", () => channel.messages.fetch(post.messageId));
+    } catch (error) {
+      if (isDiscordMissingResource(error)) {
+        if (post.status === "active") store.markPostStatus(post.id, "deleted");
+        store.attachMessage(post.id, null);
+        store.clearSyncFailure(post.id);
+        await refreshThreadInfoSafely(post.id, trace);
+        return;
+      }
+      store.recordSyncFailure(post.id, "message_fetch", error);
+      logPresentationError(post, "message_fetch", error);
+      throw error;
     }
-    store.recordSyncFailure(post.id, "message_fetch", error);
-    logPresentationError(post, "message_fetch", error);
-    throw error;
   }
 
   const failures = [];
-  if (
-    post.imageRevision < post.contentRevision
-    || post.imageRendererVersion !== CARD_RENDERER_VERSION
-    || isPostClosed(post)
-  ) {
+  if (needs.image) {
     try {
       const card = await runPartyActionStep(trace, "build_party_card_png", () => buildPartyCard(snapshot, trace));
+      const latestPost = store.getPartyPost(postId);
+      if (!latestPost || latestPost.contentRevision !== post.contentRevision) {
+        trace?.record("skip_outdated_card", 0);
+        if (latestPost) void refreshPartyPresentationSafely(postId);
+        return;
+      }
       await runPartyActionStep(trace, "upload_updated_party_card", () => message.edit({
         content: buildPartyPostContent(post) || null,
         embeds: [],
@@ -1298,11 +1329,15 @@ async function synchronizePartyPresentation(postId, trace = null) {
     }
   }
 
-  try {
-    await runPartyActionStep(trace, "sync_thread_info", () => synchronizeThreadInfo(snapshot, message, trace));
-  } catch (error) {
-    failures.push({ stage: "thread_info", error });
-    logPresentationError(post, "thread_info", error);
+  const latestSnapshot = await runPartyActionStep(trace, "read_latest_thread_snapshot", () =>
+    store.getPartySnapshot(postId));
+  if (latestSnapshot && getPresentationSyncNeeds(latestSnapshot.post, CARD_RENDERER_VERSION).thread) {
+    try {
+      await runPartyActionStep(trace, "sync_thread_info", () => synchronizeThreadInfo(latestSnapshot, message, trace));
+    } catch (error) {
+      failures.push({ stage: "thread_info", error });
+      logPresentationError(post, "thread_info", error);
+    }
   }
 
   if (failures.length) {
@@ -1479,17 +1514,21 @@ function isThreadInfoMessage(message) {
 }
 
 async function reconcilePartyPresentations() {
-  const posts = store.listPostsNeedingSync(Date.now(), 50, CARD_RENDERER_VERSION);
-  for (let index = 0; index < posts.length; index += 4) {
-    const batch = posts.slice(index, index + 4);
-    await Promise.allSettled(batch.map(async (post) => {
+  if (presentationReconcileRunning) return;
+  presentationReconcileRunning = true;
+  try {
+    const posts = store.listPostsNeedingSync(Date.now(), 10, CARD_RENDERER_VERSION);
+    for (const post of posts) {
+      if (presentationQueue.has(post.id)) continue;
       if (post.status !== "active" && post.syncLastError?.startsWith("message_delete:")) {
         const deleted = await safeDeleteMessage(post);
         if (deleted) store.clearSyncFailure(post.id);
-        return;
+        continue;
       }
-      await refreshPartyPresentation(post.id);
-    }));
+      await refreshPartyPresentationSafely(post.id);
+    }
+  } finally {
+    presentationReconcileRunning = false;
   }
 }
 
@@ -1824,6 +1863,7 @@ async function deleteExpiredPosts() {
 }
 
 async function safeDeleteMessage(post, trace = null) {
+  if (!post.messageId) return true;
   try {
     const channel = await runPartyActionStep(trace, "fetch_channel_for_delete", () =>
       client.channels.fetch(post.channelId));
