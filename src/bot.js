@@ -524,13 +524,20 @@ async function handleButton(interaction) {
       await replyEphemeral(interaction, "모집 작성자 또는 서버 관리자만 사용할 수 있습니다.");
       return;
     }
-    await deferEphemeral(interaction);
-    await sendPartyThreadMessage(post, `${interaction.user}님이 모집글을 삭제했습니다.`);
-    store.markPostStatus(post.id, "deleted");
-    await refreshPartyPresentationSafely(post.id);
-    const deleted = await safeDeleteMessage(post);
-    if (!deleted) await refreshPartyPresentationSafely(post.id);
-    await editEphemeral(interaction, "모집글을 삭제했습니다.");
+    const trace = createPartyActionTrace("recruitment_delete", post.id);
+    await trace.run("defer_interaction", () => deferEphemeral(interaction));
+    await trace.run("thread_announcement", () =>
+      sendPartyThreadMessage(post, `${interaction.user}님이 모집글을 삭제했습니다.`, trace));
+    await trace.run("mark_post_deleted", () => store.markPostStatus(post.id, "deleted"));
+    const deleted = await trace.run("delete_original_message", () => safeDeleteMessage(post, trace));
+    if (deleted) {
+      await trace.run("refresh_thread_info", () => refreshThreadInfoSafely(post.id, trace));
+    } else {
+      await trace.run("refresh_party_presentation_after_delete_failure", () =>
+        refreshPartyPresentationSafely(post.id, trace));
+    }
+    await trace.run("complete_interaction", () => editEphemeral(interaction, "모집글을 삭제했습니다."));
+    trace.finish({ originalMessageDeleted: deleted });
     return;
   }
 
@@ -577,8 +584,7 @@ async function handleButton(interaction) {
   }
 
   if (action === "close" || action === "cancel") {
-    const participants = store.listParticipants(post.id);
-    await closeRecruitment(interaction, post, participants);
+    await closeRecruitment(interaction, post);
     return;
   }
 
@@ -1064,34 +1070,98 @@ async function submitPostEdit(interaction, post) {
   });
 }
 
-async function closeRecruitment(interaction, post, participants = store.listParticipants(post.id)) {
-  const recipients = getRecruitmentCloseRecipients(participants, post.authorId);
+async function closeRecruitment(interaction, post) {
+  const trace = createPartyActionTrace("recruitment_close", post.id);
+  const participants = await trace.run("read_participants", () => store.listParticipants(post.id));
+  const recipients = await trace.run("select_close_recipients", () =>
+    getRecruitmentCloseRecipients(participants, post.authorId));
 
-  await deferEphemeral(interaction);
-  store.addCancellation(post.id, interaction.user.id, "recruitment_close", "");
-  await sendPartyThreadMessage(post, `${interaction.user}님이 모집을 마감했습니다.`);
-  store.markPostStatus(post.id, "closed");
+  await trace.run("defer_interaction", () => deferEphemeral(interaction));
+  await trace.run("write_close_cancellation", () =>
+    store.addCancellation(post.id, interaction.user.id, "recruitment_close", ""));
+  await trace.run("thread_announcement", () =>
+    sendPartyThreadMessage(post, `${interaction.user}님이 모집을 마감했습니다.`, trace));
+  await trace.run("mark_post_closed", () => store.markPostStatus(post.id, "closed"));
 
-  const settings = store.getSettings(post.guildId);
+  const settings = await trace.run("read_guild_settings", () => store.getSettings(post.guildId));
   const deleted = settings.autoDeleteEnabled
-    ? await safeDeleteMessage(post)
+    ? await trace.run("delete_original_message", () => safeDeleteMessage(post, trace))
     : false;
   if (deleted) {
-    store.markPostStatus(post.id, "deleted");
-    await refreshThreadInfoSafely(post.id);
+    await trace.run("mark_post_deleted", () => store.markPostStatus(post.id, "deleted"));
+    await trace.run("refresh_thread_info", () => refreshThreadInfoSafely(post.id, trace));
   } else {
-    await refreshPartyPresentationSafely(post.id);
+    await trace.run("refresh_party_presentation", () => refreshPartyPresentationSafely(post.id, trace));
   }
 
   const promptSent = recipients.length > 0 && settings.dmNotificationsEnabled
-    ? await sendRecruitmentClosePrompt(post)
+    ? await trace.run("send_close_prompt_dm", () => sendRecruitmentClosePrompt(post, trace))
     : false;
-  await editEphemeral(
+  await trace.run("complete_interaction", () => editEphemeral(
     interaction,
     promptSent
       ? "모집을 마감했습니다. 마감 사유 전달 여부를 DM으로 확인해 주세요."
       : "모집을 마감했습니다.",
-  );
+  ));
+  trace.finish({ autoDeleteEnabled: settings.autoDeleteEnabled, closePromptSent: promptSent });
+}
+
+function createPartyActionTrace(action, postId) {
+  const startedAt = performance.now();
+  let finished = false;
+  let activeSteps = 0;
+  let hadIssues = false;
+  console.info("party_action_started", { action, postId });
+
+  return {
+    async run(step, operation) {
+      const parentDepth = activeSteps;
+      activeSteps += 1;
+      const stepStartedAt = performance.now();
+      try {
+        const result = await operation();
+        this.record(step, performance.now() - stepStartedAt, result === false ? "failed" : "ok");
+        return result;
+      } catch (error) {
+        this.record(step, performance.now() - stepStartedAt, "error", {
+          code: error?.code || error?.name || "unknown",
+          status: error?.status ?? null,
+        });
+        if (parentDepth === 0) this.finish({ outcome: "error", failedStep: step });
+        throw error;
+      } finally {
+        activeSteps -= 1;
+      }
+    },
+    record(step, durationMs, outcome = "ok", details = {}) {
+      if (outcome !== "ok") hadIssues = true;
+      const log = outcome === "error" ? console.error : outcome === "failed" ? console.warn : console.info;
+      log("party_action_step", {
+        action,
+        postId,
+        step,
+        durationMs: Math.round(durationMs),
+        elapsedMs: Math.round(performance.now() - startedAt),
+        outcome,
+        ...details,
+      });
+    },
+    finish(details = {}) {
+      if (finished) return;
+      finished = true;
+      console.info("party_action_finished", {
+        action,
+        postId,
+        totalMs: Math.round(performance.now() - startedAt),
+        outcome: details.outcome || (hadIssues ? "completed_with_issues" : "completed"),
+        ...details,
+      });
+    },
+  };
+}
+
+function runPartyActionStep(trace, step, operation) {
+  return trace ? trace.run(step, operation) : operation();
 }
 
 async function submitRecruitmentCloseReason(interaction, post) {
@@ -1146,18 +1216,22 @@ async function submitRecruitmentCloseReason(interaction, post) {
   );
 }
 
-function refreshPartyPresentation(postId) {
+function refreshPartyPresentation(postId, trace = null) {
   const previous = presentationQueues.get(postId) || Promise.resolve();
-  const run = previous.catch(() => null).then(() => synchronizePartyPresentation(postId));
+  const queuedAt = performance.now();
+  const run = previous.catch(() => null).then(() => {
+    trace?.record("presentation_queue_wait", performance.now() - queuedAt);
+    return synchronizePartyPresentation(postId, trace);
+  });
   presentationQueues.set(postId, run);
   return run.finally(() => {
     if (presentationQueues.get(postId) === run) presentationQueues.delete(postId);
   });
 }
 
-async function refreshPartyPresentationSafely(postId) {
+async function refreshPartyPresentationSafely(postId, trace = null) {
   try {
-    await refreshPartyPresentation(postId);
+    await refreshPartyPresentation(postId, trace);
     return true;
   } catch (error) {
     logPresentationError(store.getPartyPost(postId), "refresh", error);
@@ -1165,12 +1239,13 @@ async function refreshPartyPresentationSafely(postId) {
   }
 }
 
-async function refreshThreadInfoSafely(postId) {
-  const snapshot = store.getPartySnapshot(postId);
+async function refreshThreadInfoSafely(postId, trace = null) {
+  const snapshot = await runPartyActionStep(trace, "read_thread_info_snapshot", () =>
+    store.getPartySnapshot(postId));
   if (!snapshot?.post.threadId) return true;
 
   try {
-    await synchronizeThreadInfo(snapshot, null);
+    await runPartyActionStep(trace, "sync_thread_info", () => synchronizeThreadInfo(snapshot, null, trace));
     return true;
   } catch (error) {
     logPresentationError(snapshot.post, "thread_info_refresh", error);
@@ -1178,16 +1253,17 @@ async function refreshThreadInfoSafely(postId) {
   }
 }
 
-async function synchronizePartyPresentation(postId) {
-  const snapshot = store.getPartySnapshot(postId);
+async function synchronizePartyPresentation(postId, trace = null) {
+  const snapshot = await runPartyActionStep(trace, "read_presentation_snapshot", () =>
+    store.getPartySnapshot(postId));
   if (!snapshot?.post.messageId) return;
   const { post } = snapshot;
   let channel;
   let message;
   try {
-    channel = await client.channels.fetch(post.channelId);
+    channel = await runPartyActionStep(trace, "fetch_original_channel", () => client.channels.fetch(post.channelId));
     if (!channel?.messages) throw Object.assign(new Error("channel_without_messages"), { code: "channel_without_messages" });
-    message = await channel.messages.fetch(post.messageId);
+    message = await runPartyActionStep(trace, "fetch_original_message", () => channel.messages.fetch(post.messageId));
   } catch (error) {
     if (isDiscordMissingResource(error)) {
       if (post.status === "active") store.markPostStatus(post.id, "deleted");
@@ -1206,15 +1282,15 @@ async function synchronizePartyPresentation(postId) {
     || isPostClosed(post)
   ) {
     try {
-      const card = await buildPartyCard(snapshot);
-      await message.edit({
+      const card = await runPartyActionStep(trace, "build_party_card_png", () => buildPartyCard(snapshot, trace));
+      await runPartyActionStep(trace, "upload_updated_party_card", () => message.edit({
         content: buildPartyPostContent(post) || null,
         embeds: [],
         attachments: [],
         files: [{ attachment: card.png, name: cardFileName(post, post.contentRevision) }],
         components: buildPartyButtons(post),
         allowedMentions: { parse: [] },
-      });
+      }));
       store.markImageRevision(post.id, post.contentRevision, CARD_RENDERER_VERSION);
     } catch (error) {
       failures.push({ stage: "image", error });
@@ -1223,7 +1299,7 @@ async function synchronizePartyPresentation(postId) {
   }
 
   try {
-    await synchronizeThreadInfo(snapshot, message);
+    await runPartyActionStep(trace, "sync_thread_info", () => synchronizeThreadInfo(snapshot, message, trace));
   } catch (error) {
     failures.push({ stage: "thread_info", error });
     logPresentationError(post, "thread_info", error);
@@ -1240,25 +1316,28 @@ async function synchronizePartyPresentation(postId) {
   store.clearSyncFailureIfComplete(post.id);
 }
 
-async function buildPartyCard(snapshot) {
+async function buildPartyCard(snapshot, trace = null) {
   const coverImage = snapshot.post.gameThumbnailUrl
-    ? await loadCoverImage(snapshot.post.gameThumbnailUrl, { maxBytes: 8 * 1024 * 1024 }).catch(() => null)
+    ? await runPartyActionStep(trace, "fetch_cover_image", () =>
+      loadCoverImage(snapshot.post.gameThumbnailUrl, { maxBytes: 8 * 1024 * 1024 }).catch(() => null))
     : null;
-  const candidates = await resolveParticipantCandidates(snapshot.post, snapshot.participants);
-  await Promise.all(candidates.map(async (participant) => {
+  const candidates = await runPartyActionStep(trace, "resolve_participant_data", () =>
+    resolveParticipantCandidates(snapshot.post, snapshot.participants));
+  await runPartyActionStep(trace, "fetch_participant_avatars", () => Promise.all(candidates.map(async (participant) => {
     if (!participant.avatarUrl) return;
     participant.avatarImage = await loadAvatarImage(participant.avatarUrl, {
       maxBytes: 2 * 1024 * 1024,
       timeoutMs: 4_000,
     }).catch(() => null);
-  }));
+  })));
   const model = createPartyDisplayModel(
     snapshot.post,
     snapshot.participants.length,
     Date.now(),
     snapshot.standbys.length,
   );
-  return renderPartyCard({ model, participants: candidates, coverImage });
+  return runPartyActionStep(trace, "render_party_card_png", () =>
+    renderPartyCard({ model, participants: candidates, coverImage }));
 }
 
 async function syncParticipantThreadMembership(post, userId, joined) {
@@ -1305,19 +1384,24 @@ async function resolveParticipantCandidates(post, participants) {
   }));
 }
 
-async function synchronizeThreadInfo(snapshot, message) {
+async function synchronizeThreadInfo(snapshot, message, trace = null) {
   const { post, participants, standbys } = snapshot;
-  const thread = await ensurePartyThread(post, message);
+  const thread = await runPartyActionStep(trace, "fetch_party_thread", () => ensurePartyThread(post, message));
   if (!thread) throw Object.assign(new Error("thread_unavailable"), { code: "thread_unavailable" });
 
-  if (thread.archived) await thread.setArchived(false);
+  if (thread.archived) {
+    await runPartyActionStep(trace, "unarchive_party_thread", () => thread.setArchived(false));
+  }
   const desiredName = buildPartyThreadName(post);
-  if (thread.name !== desiredName) await thread.setName(desiredName, "모집 주제 변경");
+  if (thread.name !== desiredName) {
+    await runPartyActionStep(trace, "rename_party_thread", () => thread.setName(desiredName, "모집 주제 변경"));
+  }
 
   let infoMessage = null;
   if (post.threadInfoMessageId) {
     try {
-      infoMessage = await thread.messages.fetch(post.threadInfoMessageId);
+      infoMessage = await runPartyActionStep(trace, "fetch_thread_info_message", () =>
+        thread.messages.fetch(post.threadInfoMessageId));
     } catch (error) {
       if (!isDiscordMissingResource(error)) throw error;
       store.resetThreadInfoMessage(post.id);
@@ -1325,34 +1409,39 @@ async function synchronizeThreadInfo(snapshot, message) {
   }
 
   if (!infoMessage) {
-    infoMessage = await findExistingThreadInfoMessage(thread);
+    infoMessage = await runPartyActionStep(trace, "find_existing_thread_info_message", () =>
+      findExistingThreadInfoMessage(thread));
   }
   if (!infoMessage) {
-    infoMessage = await thread.send({
+    infoMessage = await runPartyActionStep(trace, "send_thread_info_message", () => thread.send({
       content: buildThreadInfo(post, participants, standbys),
       components: buildThreadInfoButtons(post),
       allowedMentions: { parse: [] },
-    });
+    }));
   } else {
-    await infoMessage.edit({
+    await runPartyActionStep(trace, "edit_thread_info_message", () => infoMessage.edit({
       content: buildThreadInfo(post, participants, standbys),
       components: buildThreadInfoButtons(post),
       allowedMentions: { parse: [] },
-    });
+    }));
   }
 
-  store.attachThreadInfoMessage(post.id, infoMessage.id, Boolean(infoMessage.pinned));
+  await runPartyActionStep(trace, "save_thread_info_message_reference", () =>
+    store.attachThreadInfoMessage(post.id, infoMessage.id, Boolean(infoMessage.pinned)));
   if (!infoMessage.pinned) {
-    await infoMessage.pin("모집 정보 고정");
+    await runPartyActionStep(trace, "pin_thread_info_message", () => infoMessage.pin("모집 정보 고정"));
     try {
-      const removed = await deletePinSystemMessage(thread, infoMessage);
+      const removed = await runPartyActionStep(trace, "remove_pin_notice", () =>
+        deletePinSystemMessage(thread, infoMessage));
       if (!removed) logPresentationError(post, "pin_notice_not_found", null);
     } catch (error) {
       logPresentationError(post, "pin_notice_cleanup", error);
     }
   }
-  store.attachThreadInfoMessage(post.id, infoMessage.id, true);
-  store.markThreadInfoRevision(post.id, post.contentRevision, true);
+  await runPartyActionStep(trace, "save_thread_info_pin_state", () =>
+    store.attachThreadInfoMessage(post.id, infoMessage.id, true));
+  await runPartyActionStep(trace, "save_thread_info_revision", () =>
+    store.markThreadInfoRevision(post.id, post.contentRevision, true));
 }
 
 async function deletePinSystemMessage(thread, pinnedMessage) {
@@ -1525,20 +1614,30 @@ function isPostClosed(post, now = Date.now()) {
   return post.status !== "active" || (post.expiryEnabled && post.expiresAt <= now);
 }
 
-async function sendPartyThreadMessage(post, content) {
+async function sendPartyThreadMessage(post, content, trace = null) {
   try {
-    let currentPost = store.getPartyPost(post.id) || post;
+    let currentPost = await runPartyActionStep(trace, "read_post_before_thread_announcement", () =>
+      store.getPartyPost(post.id) || post);
     if (!currentPost.threadInfoMessageId || !currentPost.threadInfoPinned) {
-      const repaired = await refreshPartyPresentationSafely(post.id);
-      if (!repaired) return;
-      currentPost = store.getPartyPost(post.id) || currentPost;
+      const repaired = await runPartyActionStep(trace, "repair_thread_info_before_announcement", () =>
+        refreshPartyPresentationSafely(post.id, trace));
+      if (!repaired) return false;
+      currentPost = await runPartyActionStep(trace, "read_post_after_thread_repair", () =>
+        store.getPartyPost(post.id) || currentPost);
     }
-    const thread = await ensurePartyThread(currentPost);
-    if (thread?.archived) await thread.setArchived(false);
-    await thread?.send({ content, allowedMentions: { parse: [] } });
+    const thread = await runPartyActionStep(trace, "fetch_thread_for_announcement", () =>
+      ensurePartyThread(currentPost));
+    if (!thread) return false;
+    if (thread.archived) {
+      await runPartyActionStep(trace, "unarchive_thread_for_announcement", () => thread.setArchived(false));
+    }
+    await runPartyActionStep(trace, "send_thread_announcement", () =>
+      thread.send({ content, allowedMentions: { parse: [] } }));
+    return true;
   } catch (error) {
     store.recordSyncFailure(post.id, "thread_event", error);
     logPresentationError(store.getPartyPost(post.id), "thread_event", error);
+    return false;
   }
 }
 
@@ -1724,12 +1823,15 @@ async function deleteExpiredPosts() {
   }));
 }
 
-async function safeDeleteMessage(post) {
+async function safeDeleteMessage(post, trace = null) {
   try {
-    const channel = await client.channels.fetch(post.channelId);
-    const message = await channel?.messages.fetch(post.messageId);
+    const channel = await runPartyActionStep(trace, "fetch_channel_for_delete", () =>
+      client.channels.fetch(post.channelId));
+    const message = channel
+      ? await runPartyActionStep(trace, "fetch_message_for_delete", () => channel.messages.fetch(post.messageId))
+      : null;
     if (!message) return true;
-    await message.delete();
+    await runPartyActionStep(trace, "delete_original_message_request", () => message.delete());
     return true;
   } catch (error) {
     if (isDiscordMissingResource(error)) return true;
@@ -1760,7 +1862,7 @@ async function notifyAuthor(post, content) {
   await safeDm(post.authorId, content);
 }
 
-async function sendRecruitmentClosePrompt(post) {
+async function sendRecruitmentClosePrompt(post, trace = null) {
   return safeDm(
     post.authorId,
     {
@@ -1768,13 +1870,16 @@ async function sendRecruitmentClosePrompt(post) {
       components: buildRecruitmentCloseDmComponents(post.id),
     },
     { deleteAfterMs: RECRUITMENT_CLOSE_DM_DELETE_MS },
+    trace,
   );
 }
 
-async function safeDm(userId, content, options = {}) {
-  const user = await client.users.fetch(userId).catch(() => null);
+async function safeDm(userId, content, options = {}, trace = null) {
+  const user = await runPartyActionStep(trace, "fetch_close_dm_recipient", async () =>
+    (await client.users.fetch(userId).catch(() => null)) || false);
   if (!user) return false;
-  const message = await user.send(content).catch(() => null);
+  const message = await runPartyActionStep(trace, "send_close_dm_message", async () =>
+    (await user.send(content).catch(() => null)) || false);
   if (message && options.deleteAfterMs) {
     scheduleDelete(() => message.delete(), options.deleteAfterMs);
   }
