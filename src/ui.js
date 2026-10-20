@@ -32,7 +32,7 @@ export function buildPartyButtons(post, now = Date.now()) {
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId(`party:standby:${post.id}`)
-      .setLabel("깍두기 참가/취소")
+      .setLabel("깍두기/취소")
       .setStyle(ButtonStyle.Success),
   );
   return [new ActionRowBuilder().addComponents(...buttons)];
