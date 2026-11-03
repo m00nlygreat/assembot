@@ -11,7 +11,6 @@ Discord 서버에서 파티 모집과 참가 신청을 간편하게 관리하는
 - `/모집설정 보기`: 서버의 현재 설정을 확인합니다.
 - `/모집설정 허용채널추가|허용채널제거`: 모집 가능 채널을 관리합니다.
 - `/모집설정 생성역할추가|생성역할제거`: 모집 생성 가능 역할을 관리합니다.
-- `/모집설정 멘션역할추가|멘션역할제거`: 모집글에서 멘션 가능한 역할을 관리합니다.
 - `/모집설정 자동삭제`: 만료된 모집글의 자동 삭제 여부를 설정합니다.
 - `/모집설정 dm알림`: 참가·취소 DM 알림 여부를 설정합니다.
 
@@ -19,7 +18,7 @@ Discord 서버에서 파티 모집과 참가 신청을 간편하게 관리하는
 
 Node.js 22.5 이상이 필요합니다.
 
-1. `.env.example`을 `.env`로 복사하고 Discord 봇 토큰, Client ID, 모집 일정 확정에 사용할 `GEMINI_API_KEY`를 입력합니다. `GEMINI_MODEL`로 사용할 Gemini 모델을 지정할 수 있으며 기본값은 `gemini-3.8-flash`입니다. `DISCORD_WEBHOOK_URL`을 설정하면 Gemini 사용 로그도 해당 Discord 웹훅으로 전송합니다. `BOT_STATUS`로 봇의 Discord 활동 메시지를 바꿀 수 있으며, 기본값은 `파티 모집을 도와드려요`입니다.
+1. `.env.example`을 `.env`로 복사하고 Discord 봇 토큰, Client ID, 모집 일정 확정에 사용할 `GEMINI_API_KEY`를 입력합니다. `MENTION_ROLE_ID`를 설정하면 해당 서버에 존재하는 역할을 새 모집글에서 멘션하고, 비워 두면 `@everyone`을 멘션합니다. `@everyone` 멘션에는 봇의 `Mention Everyone` 권한이 필요합니다. `GEMINI_MODEL`로 사용할 Gemini 모델을 지정할 수 있으며 기본값은 `gemini-3.8-flash`입니다. `DISCORD_WEBHOOK_URL`을 설정하면 Gemini 사용 로그도 해당 Discord 웹훅으로 전송합니다. `BOT_STATUS`로 봇의 Discord 활동 메시지를 바꿀 수 있으며, 기본값은 `파티 모집을 도와드려요`입니다.
 2. 의존성을 설치하고 슬래시 커맨드를 등록합니다.
 3. 봇을 실행합니다.
 

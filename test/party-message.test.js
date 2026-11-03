@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildPartyPostContent } from "../src/party-message.js";
 
-test("메인 모집글은 역할 멘션과 주제 뒤에 확정 시작 상대 시간을 표시한다", () => {
+test("메인 모집글은 주제, 확정 시작 상대 시간, 역할 멘션 순서로 표시한다", () => {
   const startAt = Date.parse("2026-08-22T20:00:00+09:00");
   assert.equal(
     buildPartyPostContent({
@@ -11,11 +11,11 @@ test("메인 모집글은 역할 멘션과 주제 뒤에 확정 시작 상대 �
       eventTime: "원래 입력한 일시",
       confirmedStartAt: startAt,
     }),
-    `<@&role-id> 게임명 <t:${Math.floor(startAt / 1_000)}:R>`,
+    `게임명, <t:${Math.floor(startAt / 1_000)}:R> <@&role-id>`,
   );
 });
 
-test("메인 모집글은 확정 시작 시간이 없으면 입력한 일시를 맨 뒤에 표시한다", () => {
+test("메인 모집글은 확정 시작 시간이 없으면 입력한 일시와 역할 멘션을 표시한다", () => {
   assert.equal(
     buildPartyPostContent({
       mentionRoleId: "role-id",
@@ -23,7 +23,7 @@ test("메인 모집글은 확정 시작 시간이 없으면 입력한 일시를 
       eventTime: "이번 주 토요일 오후 8시",
       confirmedStartAt: null,
     }),
-    "<@&role-id> 게임명 이번 주 토요일 오후 8시",
+    "게임명, 이번 주 토요일 오후 8시 <@&role-id>",
   );
 });
 

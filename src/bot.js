@@ -207,8 +207,13 @@ async function createPartyPost(interaction) {
 
   const draftId = createDraft(interaction);
   const draft = getCreateDraft(draftId);
-  await replyEphemeral(interaction, buildCreateSetupPrompt(draft), {
-    components: buildCreateSetupComponents(draftId, getMentionRoleOptions(interaction), draft),
+  if (!draft.expiryEnabled) {
+    await interaction.showModal(buildCreateModal(draftId, draft.initialValues));
+    return;
+  }
+
+  await replyEphemeral(interaction, buildCreateSetupPrompt(), {
+    components: buildCreateSetupComponents(draftId, draft),
     deleteAfterMs: null,
   });
 }
@@ -237,11 +242,8 @@ async function submitPostCreate(interaction, draftId) {
     await replyEphemeral(interaction, "게임 소개 URL은 https 주소로 입력해 주세요.");
     return;
   }
-  if (
-    draft.mentionRoleId &&
-    !getMentionRoleOptions(interaction).some((role) => role.id === draft.mentionRoleId)
-  ) {
-    await replyEphemeral(interaction, "선택한 멘션 역할을 더 이상 사용할 수 없습니다. 다시 선택해 주세요.");
+  if (draft.mentionRoleId !== draft.guildId && !interaction.guild.roles.cache.has(draft.mentionRoleId)) {
+    await replyEphemeral(interaction, "MENTION_ROLE_ID에 설정한 역할을 이 서버에서 찾을 수 없습니다.");
     return;
   }
 
@@ -301,7 +303,7 @@ function buildGeminiLogContext(interaction, recruitmentTitle) {
 async function publishPartyPost(interaction, draft, additionalInfo = {}) {
   const { topic, capacity, eventTime, description } = draft.requiredInfo;
   const gameUrl = additionalInfo.gameUrl || "";
-  const mentionRoleId = additionalInfo.mentionRoleId || null;
+  const mentionRoleId = additionalInfo.mentionRoleId ?? draft.mentionRoleId ?? draft.guildId;
   const confirmedStartAt = additionalInfo.confirmedStartAt ?? null;
   const confirmedEndAt = additionalInfo.confirmedEndAt ?? null;
   const expiresAt = draft.expiryEnabled
@@ -337,9 +339,9 @@ async function publishPartyPost(interaction, draft, additionalInfo = {}) {
       content: buildPartyPostContent(post) || undefined,
       files: [{ attachment: card.png, name: cardFileName(post, snapshot.post.contentRevision) }],
       components: buildPartyButtons(post),
-      allowedMentions: mentionRoleId
-        ? { parse: [], roles: [mentionRoleId] }
-        : { parse: [] },
+      allowedMentions: mentionRoleId === draft.guildId
+        ? { parse: ["everyone"] }
+        : { parse: [], roles: [mentionRoleId] },
     });
   } catch (error) {
     store.markPostStatus(postId, "deleted");
@@ -409,20 +411,6 @@ async function updateGuildSettings(interaction) {
     const role = interaction.options.getRole("역할", true);
     store.removeCreatorRole(guildId, role.id);
     await replyEphemeral(interaction, `${role} 역할을 제거했습니다.`);
-    return;
-  }
-
-  if (subcommand === "멘션역할추가") {
-    const role = interaction.options.getRole("역할", true);
-    store.addMentionRole(guildId, role.id);
-    await replyEphemeral(interaction, `${role} 역할의 멘션을 허용했습니다.`);
-    return;
-  }
-
-  if (subcommand === "멘션역할제거") {
-    const role = interaction.options.getRole("역할", true);
-    store.removeMentionRole(guildId, role.id);
-    await replyEphemeral(interaction, `${role} 역할을 멘션 가능 목록에서 제거했습니다.`);
     return;
   }
 
@@ -514,8 +502,13 @@ async function handleButton(interaction) {
       },
     });
     const draft = getCreateDraft(draftId);
-    await replyEphemeral(interaction, buildCreateSetupPrompt(draft), {
-      components: buildCreateSetupComponents(draftId, getMentionRoleOptions(interaction), draft),
+    if (!draft.expiryEnabled) {
+      await interaction.showModal(buildCreateModal(draftId, draft.initialValues));
+      return;
+    }
+
+    await replyEphemeral(interaction, buildCreateSetupPrompt(), {
+      components: buildCreateSetupComponents(draftId, draft),
       deleteAfterMs: null,
     });
     return;
@@ -721,7 +714,7 @@ async function finishReviveInteraction(interaction, content, updateOriginal) {
 }
 
 async function handleSelectMenu(interaction) {
-  const [scope, action, targetId, pageText] = interaction.customId.split(":");
+  const [scope, action, targetId] = interaction.customId.split(":");
   if (scope !== "party") return;
 
   if (action === "revive_retention") {
@@ -754,7 +747,7 @@ async function handleSelectMenu(interaction) {
     return;
   }
 
-  if (!["create_retention", "create_mention"].includes(action)) return;
+  if (action !== "create_retention") return;
 
   const draftId = targetId;
 
@@ -764,49 +757,13 @@ async function handleSelectMenu(interaction) {
     return;
   }
 
-  if (action === "create_retention") {
-    const retentionDays = Number(interaction.values[0]);
-    if (![1, 3, 7].includes(retentionDays)) {
-      await replyEphemeral(interaction, "유지기한을 다시 선택해 주세요.");
-      return;
-    }
-    draft.retentionDays = retentionDays;
-    await interaction.showModal(buildCreateModal(draftId, draft.initialValues));
+  const retentionDays = Number(interaction.values[0]);
+  if (![1, 3, 7].includes(retentionDays)) {
+    await replyEphemeral(interaction, "유지기한을 다시 선택해 주세요.");
     return;
-  } else {
-    const selectedValue = interaction.values[0];
-    if (selectedValue.startsWith("page:")) {
-      await interaction.update({
-        content: buildCreateSetupPrompt(draft),
-        components: buildCreateSetupComponents(
-          draftId,
-          getMentionRoleOptions(interaction),
-          { ...draft, page: Number(selectedValue.slice(5)) },
-        ),
-      });
-      return;
-    }
-    const mentionRoleId = selectedValue === "none" ? null : selectedValue;
-    const mentionRoles = getMentionRoleOptions(interaction);
-    if (mentionRoleId && !mentionRoles.some((role) => role.id === mentionRoleId)) {
-      await replyEphemeral(interaction, "이 역할은 모집글에서 멘션할 수 없습니다.");
-      return;
-    }
-    draft.mentionRoleId = mentionRoleId;
-    if (!draft.expiryEnabled) {
-      await interaction.showModal(buildCreateModal(draftId, draft.initialValues));
-      return;
-    }
   }
-
-  await interaction.update({
-    content: buildCreateSetupPrompt(draft),
-    components: buildCreateSetupComponents(
-      draftId,
-      getMentionRoleOptions(interaction),
-      { ...draft, page: Number(pageText) || 0 },
-    ),
-  });
+  draft.retentionDays = retentionDays;
+  await interaction.showModal(buildCreateModal(draftId, draft.initialValues));
 }
 
 async function toggleParticipant(interaction, post) {
@@ -1981,7 +1938,7 @@ function createDraft(interaction, options = {}) {
     sourceChannelId: interaction.channelId,
     expiryEnabled: settings.expiryEnabled,
     retentionDays: null,
-    mentionRoleId: null,
+    mentionRoleId: config.mentionRoleId || interaction.guildId,
     initialValues: options.initialValues || null,
     sourceInteraction: interaction,
     expiresAt: Date.now() + 10 * 60 * 1000,
@@ -1989,10 +1946,8 @@ function createDraft(interaction, options = {}) {
   return draftId;
 }
 
-function buildCreateSetupPrompt(draft) {
-  return draft.expiryEnabled
-    ? "멘션 역할을 선택한 뒤 게시 유지기한을 선택해 주세요."
-    : "멘션 역할을 선택해 주세요.";
+function buildCreateSetupPrompt() {
+  return "게시 유지기한을 선택해 주세요.";
 }
 
 function getOwnedCreateDraft(interaction, draftId) {
@@ -2001,18 +1956,6 @@ function getOwnedCreateDraft(interaction, draftId) {
     return null;
   }
   return draft;
-}
-
-function getMentionRoleOptions(interaction) {
-  const allowedRoleIds = store.listMentionRoles(interaction.guildId);
-  return [...interaction.guild.roles.cache.values()]
-    .filter((role) =>
-      role.id !== interaction.guildId &&
-      !role.managed &&
-      (allowedRoleIds.length === 0 || allowedRoleIds.includes(role.id)),
-    )
-    .sort((left, right) => right.position - left.position)
-    .map((role) => ({ id: role.id, name: role.name }));
 }
 
 function getCreateDraft(draftId) {
@@ -2052,15 +1995,12 @@ function renderSettings(guildId) {
   const settings = store.getSettings(guildId);
   const channels = store.listAllowedChannels(guildId);
   const roles = store.listCreatorRoles(guildId);
-  const mentionRoles = store.listMentionRoles(guildId);
-
   return [
     `유지기한 사용: ${settings.expiryEnabled ? "켜짐" : "꺼짐"}`,
     `자동 삭제: ${settings.autoDeleteEnabled ? "켜짐" : "꺼짐"}`,
     `DM 알림: ${settings.dmNotificationsEnabled ? "켜짐" : "꺼짐"}`,
     `허용 채널: ${channels.length ? channels.map((id) => `<#${id}>`).join(", ") : "제한 없음"}`,
     `생성 가능 역할: ${roles.length ? roles.map((id) => `<@&${id}>`).join(", ") : "제한 없음"}`,
-    `멘션 가능 역할: ${mentionRoles.length ? mentionRoles.map((id) => `<@&${id}>`).join(", ") : "제한 없음"}`,
   ].join("\n");
 }
 

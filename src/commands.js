@@ -65,18 +65,6 @@ export const commands = [
     )
     .addSubcommand((subcommand) =>
       subcommand
-        .setName("멘션역할추가")
-        .setDescription("모집글에서 멘션할 수 있는 역할을 추가합니다.")
-        .addRoleOption((option) => option.setName("역할").setDescription("허용할 역할").setRequired(true)),
-    )
-    .addSubcommand((subcommand) =>
-      subcommand
-        .setName("멘션역할제거")
-        .setDescription("모집글 멘션 가능 역할에서 제거합니다.")
-        .addRoleOption((option) => option.setName("역할").setDescription("제거할 역할").setRequired(true)),
-    )
-    .addSubcommand((subcommand) =>
-      subcommand
         .setName("유지기한")
         .setDescription("새 모집에서 게시 유지기한을 사용할지 설정합니다.")
         .addBooleanOption((option) => option.setName("사용").setDescription("사용 여부").setRequired(true)),

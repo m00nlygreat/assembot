@@ -36,12 +36,12 @@ test("생성·수정 모달에서 게임 소개 URL이 선택사항임을 표시
 });
 
 test("유지기한 사용 설정에 따라 생성 단계의 유지기한 선택을 표시한다", () => {
-  const enabled = buildCreateSetupComponents("draft", [], { expiryEnabled: true });
-  const disabled = buildCreateSetupComponents("draft", [], { expiryEnabled: false });
+  const enabled = buildCreateSetupComponents("draft", { expiryEnabled: true });
+  const disabled = buildCreateSetupComponents("draft", { expiryEnabled: false });
 
-  assert.equal(enabled.length, 2);
-  assert.equal(enabled[1].components[0].data.placeholder, "게시 유지기한 선택");
-  assert.equal(disabled.length, 1);
+  assert.equal(enabled.length, 1);
+  assert.equal(enabled[0].components[0].data.placeholder, "게시 유지기한 선택");
+  assert.equal(disabled.length, 0);
 });
 
 test("그대로 다시 모집 생성 모달에 기존 모집 정보를 미리 채운다", () => {

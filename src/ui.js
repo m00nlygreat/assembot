@@ -132,48 +132,12 @@ export function buildReviveRetentionComponents(postId) {
   ];
 }
 
-export function buildCreateSetupComponents(draftId, roles, state = {}) {
+export function buildCreateSetupComponents(draftId, state = {}) {
   const retentionDays = state.retentionDays || null;
-  const mentionRoleId = state.mentionRoleId || null;
-  const page = state.page || 0;
-  const pageSize = 22;
-  const pageCount = Math.max(1, Math.ceil(roles.length / pageSize));
-  const safePage = Math.min(Math.max(page, 0), pageCount - 1);
-  const pageRoles = roles.slice(safePage * pageSize, (safePage + 1) * pageSize);
-  const selectedRole = roles.find((role) => role.id === mentionRoleId);
-  const components = [
-    new ActionRowBuilder().addComponents(
-      new StringSelectMenuBuilder()
-        .setCustomId(`party:create_mention:${draftId}:${safePage}`)
-        .setPlaceholder(
-          selectedRole
-            ? `현재 멘션: ${selectedRole.name}`.slice(0, 150)
-            : `멘션 없음 (${safePage + 1}/${pageCount})`,
-        )
-        .addOptions(
-          {
-            label: "없음",
-            value: "none",
-            description: "역할을 멘션하지 않습니다.",
-            default: mentionRoleId === null,
-          },
-          ...pageRoles.map((role) => ({
-            label: role.name.slice(0, 100),
-            value: role.id,
-            default: role.id === mentionRoleId,
-          })),
-          ...(safePage > 0
-            ? [{ label: "← 이전 역할", value: `page:${safePage - 1}` }]
-            : []),
-          ...(safePage < pageCount - 1
-            ? [{ label: "다음 역할 →", value: `page:${safePage + 1}` }]
-            : []),
-        ),
-    ),
-  ];
+  if (state.expiryEnabled === false) return [];
 
-  if (state.expiryEnabled !== false) {
-    components.push(new ActionRowBuilder().addComponents(
+  return [
+    new ActionRowBuilder().addComponents(
       new StringSelectMenuBuilder()
         .setCustomId(`party:create_retention:${draftId}`)
         .setPlaceholder("게시 유지기한 선택")
@@ -182,10 +146,8 @@ export function buildCreateSetupComponents(draftId, roles, state = {}) {
           { label: "3일", value: "3", default: retentionDays === 3 },
           { label: "7일", value: "7", default: retentionDays === 7 },
         ),
-    ));
-  }
-
-  return components;
+    ),
+  ];
 }
 
 export function buildLeaveModal(postId) {

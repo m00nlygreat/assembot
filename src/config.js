@@ -14,6 +14,7 @@ export function loadConfig() {
     clientId,
     geminiApiKey: process.env.GEMINI_API_KEY,
     geminiModel: process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
+    mentionRoleId: process.env.MENTION_ROLE_ID?.trim() || null,
     discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL,
     botStatus: process.env.BOT_STATUS?.trim() || DEFAULT_BOT_STATUS,
     databasePath: path.resolve(process.env.DATABASE_PATH || "./data/assembot.sqlite"),
